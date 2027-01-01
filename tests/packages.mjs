@@ -1,6 +1,7 @@
 // Exercise the tarballs without the workspace's Vite or TypeScript aliases.
 import { execFileSync } from 'node:child_process'
 import {
+  copyFileSync,
   mkdtempSync,
   mkdirSync,
   writeFileSync,
@@ -68,7 +69,7 @@ try {
   `
   )
   writeFileSync(
-    join(cwd, 'consumer.ts'),
+    join(cwd, 'consumer.mts'),
     `
     import { Entity } from '@daags/core'
     import { useEntity } from '@daags/hooks'
@@ -77,20 +78,27 @@ try {
     const useValue = (): number | null => useEntity(n)
   `
   )
+  copyFileSync(join(cwd, 'consumer.mts'), join(cwd, 'consumer.cts'))
   run(process.execPath, ['consumer.cjs'])
   run(process.execPath, ['consumer.mjs'])
-  run(process.execPath, [
-    require.resolve('typescript/bin/tsc'),
-    '--strict',
-    '--noEmit',
-    '--target',
-    'es2022',
-    '--module',
-    'esnext',
-    '--moduleResolution',
-    'bundler',
-    'consumer.ts'
-  ])
+  for (const [module, resolution] of [
+    ['esnext', 'bundler'],
+    ['nodenext', 'nodenext']
+  ]) {
+    run(process.execPath, [
+      require.resolve('typescript/bin/tsc'),
+      '--strict',
+      '--noEmit',
+      '--target',
+      'es2022',
+      '--module',
+      module,
+      '--moduleResolution',
+      resolution,
+      'consumer.mts',
+      'consumer.cts'
+    ])
+  }
 } finally {
   rmSync(cwd, { recursive: true, force: true })
 }

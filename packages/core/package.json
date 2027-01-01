@@ -6,9 +6,14 @@
   "module": "./dist/daags-core.es.js",
   "types": "./dist/index.d.ts",
   "exports": {
-    "types": "./dist/index.d.ts",
-    "import": "./dist/daags-core.es.js",
-    "require": "./dist/daags-core.cjs"
+    "import": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/daags-core.es.js"
+    },
+    "require": {
+      "types": "./dist/index.d.cts",
+      "default": "./dist/daags-core.cjs"
+    }
   },
   "scripts": {
     "build": "vite build"

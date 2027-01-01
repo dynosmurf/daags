@@ -1,6 +1,6 @@
 import { resolve } from 'node:path'
 import { defineConfig } from 'vite'
-import dts from 'vite-plugin-dts'
+import { declarations } from '../declarations'
 import tsconfigPaths from 'vite-tsconfig-paths'
 
 export default defineConfig({
@@ -26,8 +26,5 @@ export default defineConfig({
       }
     }
   },
-  plugins: [
-    dts({ insertTypesEntry: true, pathsToAliases: false }),
-    tsconfigPaths()
-  ]
+  plugins: [declarations(), tsconfigPaths()]
 })
