@@ -1,0 +1,369 @@
+import { Entity, Mutation } from '@daags/core'
+import {
+  lastActivity,
+  newChat,
+  person,
+  toggle,
+  unread,
+  type Message,
+  type Workspace
+} from './model'
+import { edit, load } from './store'
+
+let current: Workspace | undefined
+let channel: BroadcastChannel | undefined
+
+// Session storage is optional. Browsers can deny access even on a read.
+function preference(key: string, value?: string) {
+  try {
+    if (value !== undefined) {
+      sessionStorage.setItem(key, value)
+    }
+    return sessionStorage.getItem(key)
+  } catch {
+    return null
+  }
+}
+
+const profileKey = 'relay.profile'
+const repliesKey = 'relay.replies'
+let profile = person(preference(profileKey) ?? '')?.id ?? 'alex'
+const selected = () => new URL(location.href).searchParams.get('room')
+
+export const viewer = new Entity('viewer', [], () => profile)
+export const roomId = new Entity('roomId', [], selected)
+export const workspace = new Entity('workspace', [], () => current ?? load())
+
+export const inbox = new Entity('inbox', [workspace, viewer], ([data, who]) => {
+  const me = who.getState()!
+  return data
+    .getState()!
+    .chats.filter((chat) => chat.members.includes(me))
+    .sort((a, b) => lastActivity(b) - lastActivity(a))
+    .map((chat) => ({ chat, unread: unread(chat, me) }))
+})
+
+export const activeChat = new Entity(
+  'activeChat',
+  [workspace, viewer, roomId],
+  ([data, who, id]) => {
+    // The default follows creation order. Incoming messages can reorder the
+    // sidebar, but must never move the composer into a different chat.
+    const rooms = data
+      .getState()!
+      .chats.filter((chat) => chat.members.includes(who.getState()!))
+    return rooms.find((chat) => chat.id === id.getState()) ?? rooms[0]
+  }
+)
+
+export const savedMessages = new Entity(
+  'savedMessages',
+  [inbox, viewer],
+  ([list, who]) =>
+    list
+      .getState()!
+      .flatMap(({ chat }) =>
+        chat.messages
+          .filter((message) => message.savedBy?.includes(who.getState()!))
+          .map((message) => ({ chatId: chat.id, message }))
+      )
+      .sort((a, b) => b.message.at - a.message.at)
+)
+
+export type Row = Message & { delivery?: 'sending' | 'failed' }
+type Pending = { chatId: string; message: Message; failed: boolean }
+const pending = new Map<string, Pending>()
+const outbox = new Entity('outbox', [], () => [...pending.values()])
+
+export const timeline = new Entity(
+  'timeline',
+  [activeChat, viewer, outbox],
+  ([room, who, queue]): Row[] => {
+    const chat = room.getState()!
+    const rows: Row[] = [...chat.messages]
+    for (const { chatId, message, failed } of queue.getState()!) {
+      if (
+        chat.id === chatId &&
+        message.author === who.getState() &&
+        !chat.messages.some((m) => m.id === message.id)
+      ) {
+        rows.push({ ...message, delivery: failed ? 'failed' : 'sending' })
+      }
+    }
+    return rows
+  }
+)
+
+const settings = {
+  replies: preference(repliesKey) !== 'false',
+  failNext: false
+}
+export const demo = new Entity('demo', [], () => settings)
+export const configure = new Mutation(
+  'configure',
+  [demo],
+  ({ demo }, patch: Partial<typeof settings>) => {
+    Object.assign(settings, patch)
+    if (patch.replies !== undefined) {
+      preference(repliesKey, String(patch.replies))
+    }
+    demo.refresh()
+  }
+)
+
+function navigate(id: string | null) {
+  const url = new URL(location.href)
+  if (id) {
+    url.searchParams.set('room', id)
+  } else {
+    url.searchParams.delete('room')
+  }
+  if (url.href !== location.href) {
+    history.pushState(null, '', url)
+    roomId.refresh()
+  }
+}
+
+export const chooseChat = new Mutation(
+  'chooseChat',
+  [roomId],
+  (_, id: string | null) => navigate(id)
+)
+
+export const switchProfile = new Mutation(
+  'switchProfile',
+  [viewer, roomId],
+  ({ viewer }, id: string) => {
+    if (person(id)) {
+      profile = id
+      preference(profileKey, id)
+      viewer.refresh()
+    }
+  }
+)
+
+function publish(data: Workspace) {
+  // A slower read from another tab must not roll back a more recent local write.
+  if (data.version > (current?.version ?? -1)) {
+    current = data
+    workspace.refresh()
+  }
+}
+
+async function save(change: (data: Workspace) => void) {
+  const data = await edit(change)
+  publish(data)
+  channel?.postMessage('changed')
+}
+
+function getChat(data: Workspace, id: string, user: string) {
+  const chat = data.chats.find((c) => c.id === id && c.members.includes(user))
+  if (!chat) {
+    throw new Error('Conversation unavailable')
+  }
+  return chat
+}
+
+export const createChat = new Mutation(
+  'createChat',
+  [workspace, viewer],
+  async ({ viewer }, members: string[], title: string) => {
+    const user = viewer.getState()!
+    let id = ''
+    await save(({ chats }) => {
+      id = newChat(chats, user, members, title).id
+    })
+    return id
+  }
+)
+
+export const markRead = new Mutation(
+  'markRead',
+  [workspace, viewer],
+  ({ viewer }, id: string, count: number) => {
+    const user = viewer.getState()!
+    return save((data) => {
+      const room = getChat(data, id, user)
+      room.read[user] = Math.max(
+        room.read[user] ?? 0,
+        Math.min(count, room.messages.length)
+      )
+    })
+  }
+)
+
+export const reactToMessage = new Mutation(
+  'reactToMessage',
+  [workspace, viewer],
+  ({ viewer }, chatId: string, id: string, emoji?: string) => {
+    const user = viewer.getState()!
+    return save((data) => {
+      const message = getChat(data, chatId, user).messages.find(
+        (m) => m.id === id
+      )!
+      if (emoji) {
+        message.reactions ??= {}
+        message.reactions[emoji] = toggle(message.reactions[emoji], user)
+      } else {
+        message.savedBy = toggle(message.savedBy, user)
+      }
+    })
+  }
+)
+
+const responders = new Map<string, { sender: string; id: string }>()
+const typing = new Entity('typing', [], () => Object.fromEntries(responders))
+export const typingName = new Entity(
+  'typingName',
+  [activeChat, viewer, typing],
+  ([room, who, senders]) => {
+    const user = senders.getState()![room.getState()!.id]?.sender
+    return user && user !== who.getState()
+      ? person(user).name.split(' ')[0]
+      : null
+  }
+)
+
+const wait = (ms: number) =>
+  new Promise<void>((resolve) => setTimeout(resolve, ms))
+
+// Only answer the latest message in a burst. An intervening human reply wins.
+async function simulateReply(chatId: string, sent: Message) {
+  const chat = getChat(current!, chatId, sent.author)
+  const sender = chat.members.find((id) => id !== sent.author)!
+  responders.set(chatId, { sender, id: sent.id })
+  typing.refresh()
+  try {
+    await wait(1800)
+    if (!settings.replies || viewer.getState() !== sent.author) {
+      return
+    }
+    await save((data) => {
+      const room = getChat(data, chatId, sender)
+      if (room.messages.at(-1)?.id !== sent.id) {
+        return
+      }
+      const replies = [
+        'Sounds good to me!',
+        'Got it, thanks! 🙌',
+        'Let me check and get back to you.',
+        'Perfect!'
+      ]
+      let text = replies[room.messages.length % replies.length]
+      if (sent.image) {
+        text = 'Love this photo!'
+      } else if (/^(hi|hey|hello)\b/i.test(sent.text)) {
+        text = 'Hey! 👋 How’s it going?'
+      }
+      room.messages.push({
+        id: crypto.randomUUID(),
+        author: sender,
+        at: Date.now(),
+        text
+      })
+    })
+  } finally {
+    if (responders.get(chatId)?.id === sent.id) {
+      responders.delete(chatId)
+      typing.refresh()
+    }
+  }
+}
+
+async function deliver(item: Pending) {
+  const { chatId, message } = item
+  const fail = settings.failNext
+  if (fail) {
+    settings.failNext = false
+    demo.refresh()
+  }
+  pending.set(message.id, item)
+  outbox.refresh()
+  await wait(400)
+  try {
+    if (fail) {
+      throw new Error('Simulated connection failure')
+    }
+    await save((data) => {
+      const room = getChat(data, chatId, message.author)
+      if (!room.messages.some((m) => m.id === message.id)) {
+        // A late retry belongs after messages delivered in the meantime.
+        room.messages.push({ ...message, at: Date.now() })
+      }
+    })
+    pending.delete(message.id)
+    if (settings.replies) {
+      // A failed simulated reply must never mark a committed send as failed.
+      simulateReply(chatId, message).catch(() => {})
+    }
+  } catch {
+    item.failed = true
+  } finally {
+    outbox.refresh()
+  }
+}
+
+export type Draft = { text: string; replyTo?: string; image?: File }
+
+export const sendMessage = new Mutation(
+  'sendMessage',
+  [activeChat, viewer, outbox],
+  ({ activeChat, viewer }, draft: Draft) => {
+    const text = draft.text.trim()
+    if (!text && !draft.image) {
+      return
+    }
+    return deliver({
+      chatId: activeChat.getState()!.id,
+      message: {
+        ...draft,
+        text,
+        id: crypto.randomUUID(),
+        author: viewer.getState()!,
+        at: Date.now()
+      },
+      failed: false
+    })
+  }
+)
+
+export const resolveSend = new Mutation(
+  'resolveSend',
+  [outbox, viewer],
+  ({ viewer }, id: string, retry: boolean) => {
+    const item = pending.get(id)
+    if (!item?.failed || item.message.author !== viewer.getState()) {
+      return
+    }
+    if (retry) {
+      return deliver({ ...item, failed: false })
+    }
+    pending.delete(id)
+    outbox.refresh()
+  }
+)
+
+// Pass invalidations across tabs. Messages and attachments stay in IndexedDB.
+export function connect() {
+  const pop = () => roomId.refresh()
+  const reload = () =>
+    load()
+      .then(publish)
+      .catch(() => workspace.refresh())
+  window.addEventListener('popstate', pop)
+  window.addEventListener('focus', reload)
+  try {
+    if (typeof BroadcastChannel === 'function') {
+      channel = new BroadcastChannel('daags-chat')
+      channel.onmessage = reload
+    }
+  } catch {
+    // In restrictive browsing contexts, refresh when the tab regains focus.
+  }
+  return () => {
+    window.removeEventListener('popstate', pop)
+    window.removeEventListener('focus', reload)
+    channel?.close()
+    channel = undefined
+  }
+}

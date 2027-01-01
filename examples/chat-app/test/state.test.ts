@@ -1,0 +1,198 @@
+import { IDBFactory } from 'fake-indexeddb'
+import { webcrypto } from 'node:crypto'
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest'
+import { load, edit } from '../src/store'
+import { newChat, unread } from '../src/model'
+import {
+  activeChat,
+  chooseChat,
+  configure,
+  createChat,
+  demo,
+  inbox,
+  markRead,
+  reactToMessage,
+  resolveSend,
+  savedMessages,
+  sendMessage,
+  switchProfile,
+  timeline,
+  typingName,
+  viewer,
+  workspace
+} from '../src/state'
+
+const pick = chooseChat.getFn()
+const send = sendMessage.getFn()
+const profile = switchProfile.getFn()
+const config = configure.getFn()
+const resolve = resolveSend.getFn()
+const roots = [inbox, timeline, typingName, demo, savedMessages]
+
+beforeAll(async () => {
+  const address = new URL('http://localhost/chat/')
+  const tab = new Map<string, string>()
+  vi.stubGlobal('indexedDB', new IDBFactory())
+  vi.stubGlobal('crypto', webcrypto)
+  vi.stubGlobal('sessionStorage', {
+    getItem: tab.get.bind(tab),
+    setItem: tab.set.bind(tab)
+  })
+  vi.stubGlobal('location', address)
+  vi.stubGlobal('history', {
+    pushState(_: unknown, __: string, url: URL) {
+      address.href = url.href
+    }
+  })
+  vi.useFakeTimers({ toFake: ['setTimeout'] })
+  roots.forEach((node) => node.mount())
+  await workspace.pendingPromise
+})
+
+beforeEach(() => {
+  profile('alex')
+  pick('weekend')
+  config({ replies: false, failNext: false })
+})
+
+afterAll(() => {
+  roots.forEach((node) => node.unmount())
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
+
+it('renders the active profile’s inbox and rejects a link outside its membership', () => {
+  expect(
+    inbox.getState()!.find(({ chat }) => chat.id === 'studio')?.unread
+  ).toBe(1)
+  pick('nina')
+  profile('maya')
+  expect(activeChat.getState()!.id).toBe('weekend')
+  expect(inbox.getState()!.some(({ chat }) => chat.id === 'nina')).toBe(false)
+})
+
+it('keeps a pending send with its author and chat after switching both', async () => {
+  const task = send({ text: '  Meet at eight  ' })
+  expect(timeline.getState()!.at(-1)).toMatchObject({
+    text: 'Meet at eight',
+    delivery: 'sending'
+  })
+  pick('nina')
+  profile('nina')
+  expect(timeline.getState()!.some((m) => m.text === 'Meet at eight')).toBe(
+    false
+  )
+  await vi.advanceTimersByTimeAsync(400)
+  await task
+  const db = await load()
+  expect(
+    db.chats.find((chat) => chat.id === 'weekend')!.messages.at(-1)
+  ).toMatchObject({ text: 'Meet at eight', author: 'alex' })
+  expect(activeChat.getState()!.id).toBe('nina')
+  expect(viewer.getState()).toBe('nina')
+})
+
+it('ignores blank sends and retries a failed message exactly once', async () => {
+  const count = timeline.getState()!.length
+  config({ failNext: true })
+  await send({ text: '   ' })
+  expect(timeline.getState()).toHaveLength(count)
+  const task = send({ text: 'Retry once', replyTo: 'weekend-3' })
+  await vi.advanceTimersByTimeAsync(400)
+  await task
+  const failed = timeline.getState()!.at(-1)!
+  expect(failed.delivery).toBe('failed')
+  expect(activeChat.getState()!.messages).toHaveLength(count)
+  expect(demo.getState()!.failNext).toBe(false)
+  const first = resolve(failed.id, true)
+  const duplicate = resolve(failed.id, true)
+  await vi.advanceTimersByTimeAsync(400)
+  await Promise.all([first, duplicate])
+  expect(timeline.getState()).toHaveLength(count + 1)
+  expect(timeline.getState()!.at(-1)).toMatchObject({
+    id: failed.id,
+    replyTo: 'weekend-3'
+  })
+  expect(timeline.getState()!.at(-1)!.delivery).toBeUndefined()
+})
+
+it('stores reactions and bookmarks per message and profile', async () => {
+  const change = reactToMessage.getFn()
+  await change('weekend', 'weekend-2', '👍')
+  await change('weekend', 'weekend-2')
+  expect(timeline.getState()![2].reactions?.['👍']).toEqual(['alex'])
+  expect(
+    savedMessages.getState()!.some(({ message }) => message.id === 'weekend-2')
+  ).toBe(true)
+  profile('leo')
+  expect(
+    savedMessages.getState()!.some(({ message }) => message.id === 'weekend-2')
+  ).toBe(false)
+  profile('alex')
+  await change('weekend', 'weekend-2', '👍')
+  await change('weekend', 'weekend-2')
+  expect(timeline.getState()![2].reactions?.['👍']).toEqual([])
+})
+
+it('does not mark later arrivals read when an older read receipt finishes', async () => {
+  pick('nina')
+  const count = activeChat.getState()!.messages.length
+  await markRead.getFn()('nina', count)
+  await markRead.getFn()('nina', count - 1)
+  const chat = activeChat.getState()!
+  expect(unread(chat, 'alex')).toBe(0)
+  const incoming = {
+    id: 'incoming',
+    at: Date.now(),
+    text: 'new',
+    author: 'nina'
+  }
+  expect(
+    unread({ ...chat, messages: [...chat.messages, incoming] }, 'alex')
+  ).toBe(1)
+})
+
+it('reuses direct conversations and creates named groups for their members', async () => {
+  const create = createChat.getFn()
+  expect(await create(['maya'], '')).toBe('maya')
+  const id = await create(['ira', 'sam'], 'Field trip')
+  pick(id)
+  expect(activeChat.getState()).toMatchObject({
+    title: 'Field trip',
+    members: ['alex', 'ira', 'sam']
+  })
+  profile('maya')
+  expect(activeChat.getState()!.id).not.toBe(id)
+})
+
+it('simulates a single reply to a burst, removing the typing indicator', async () => {
+  pick('leo')
+  config({ replies: true })
+  const count = timeline.getState()!.length
+  const tasks = [send({ text: 'Hey Leo' }), send({ text: 'Hello again' })]
+  await vi.advanceTimersByTimeAsync(400)
+  await Promise.all(tasks)
+  expect(typingName.getState()).toBe('Leo')
+  await vi.advanceTimersByTimeAsync(1800)
+  await load()
+  expect(typingName.getState()).toBeNull()
+  expect(timeline.getState()).toHaveLength(count + 3)
+  expect(timeline.getState()!.at(-1)!.author).toBe('leo')
+})
+
+it('serializes concurrent tab writes without duplicating a direct conversation', async () => {
+  const write = (text: string) =>
+    edit(({ chats }) => {
+      const chat = newChat(chats, 'sam', ['ira'], '')
+      chat.messages.push({ id: text, author: 'sam', text, at: Date.now() })
+    })
+  await Promise.all([write('one'), write('two')])
+  const chats = (await load()).chats.filter(
+    (chat) =>
+      !chat.title &&
+      chat.members.includes('ira') &&
+      chat.members.includes('sam')
+  )
+  expect(chats).toHaveLength(1)
+  expect(chats[0].messages.map((m) => m.text)).toEqual(['one', 'two'])
+})
