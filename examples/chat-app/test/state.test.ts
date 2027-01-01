@@ -165,6 +165,27 @@ it('reuses direct conversations and creates named groups for their members', asy
   expect(activeChat.getState()!.id).not.toBe(id)
 })
 
+it('creates chats, sends and simulates replies without randomUUID', async () => {
+  vi.stubGlobal('crypto', {
+    getRandomValues: webcrypto.getRandomValues.bind(webcrypto)
+  })
+  try {
+    const id = await createChat.getFn()(['maya', 'leo'], 'Local network')
+    pick(id)
+    config({ replies: true })
+    const task = send({ text: 'Hey team' })
+    await vi.advanceTimersByTimeAsync(400)
+    await task
+    await vi.advanceTimersByTimeAsync(1800)
+    await load()
+    const messages = timeline.getState()!
+    expect(messages.map((m) => m.author)).toEqual(['alex', 'maya'])
+    expect(new Set([id, ...messages.map((m) => m.id)]).size).toBe(3)
+  } finally {
+    vi.stubGlobal('crypto', webcrypto)
+  }
+})
+
 it('simulates a single reply to a burst, removing the typing indicator', async () => {
   pick('leo')
   config({ replies: true })

@@ -1,4 +1,4 @@
-import { createStore, get, update } from 'idb-keyval'
+import { createStore, get } from 'idb-keyval'
 import { seed, type Workspace } from './model'
 
 // One small workspace per origin. The transaction reads the latest state, so
@@ -11,18 +11,32 @@ function store() {
 }
 
 export async function edit(change: (data: Workspace) => void) {
-  let next!: Workspace
-  await update<Workspace>(
-    key,
-    (data = seed()) => {
-      change(data)
-      data.version++
-      next = data
-      return data
-    },
-    store()
+  return store()(
+    'readwrite',
+    (table) =>
+      new Promise<Workspace>((resolve, reject) => {
+        // The initial read can fail too. Watch the entire transaction and
+        // publish its result only after the write has committed.
+        const tx = table.transaction
+        let next: Workspace
+        tx.onabort = tx.onerror = () =>
+          reject(tx.error ?? new Error('Chat transaction failed'))
+        tx.oncomplete = () => resolve(next)
+
+        const request = table.get(key)
+        request.onsuccess = () => {
+          try {
+            next = request.result ?? seed()
+            change(next)
+            next.version++
+            table.put(next, key)
+          } catch (error) {
+            reject(error)
+            tx.abort()
+          }
+        }
+      })
   )
-  return next
 }
 
 export async function load() {

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { webcrypto } from 'node:crypto'
-import { IDBFactory, IDBOpenDBRequest } from 'fake-indexeddb'
+import { IDBFactory, IDBObjectStore, IDBOpenDBRequest } from 'fake-indexeddb'
 import {
   cleanup,
   fireEvent,
@@ -30,6 +30,40 @@ afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
+})
+
+function abortNextWrite() {
+  const get = IDBObjectStore.prototype.get
+  const spy = vi.spyOn(IDBObjectStore.prototype, 'get')
+  spy.mockImplementation(function (this: IDBObjectStore, key) {
+    const request = get.call(this, key)
+    if (this.transaction.mode === 'readwrite') {
+      spy.mockRestore()
+      this.transaction.abort()
+    }
+    return request
+  })
+}
+
+it('can retry if the initial read in the seed transaction aborts', async () => {
+  abortNextWrite()
+  const { App } = await import('../src/App')
+  render(<App />)
+  await screen.findByRole('alert')
+  fireEvent.click(button('Retry'))
+  await screen.findByRole('region', { name: 'Weekend Crew' })
+})
+
+it('offers retry or discard when a send transaction aborts before reading', async () => {
+  const { App } = await import('../src/App')
+  render(<App />)
+  const log = within(await screen.findByRole('log'))
+  abortNextWrite()
+  fireEvent.change(composer(), { target: { value: 'Interrupted send' } })
+  fireEvent.click(button('Send message'))
+  await log.findByText('Retry')
+  fireEvent.click(button('Discard'))
+  expect(log.queryByText('Interrupted send')).toBeNull()
 })
 
 it('allows retry after the browser rejects the first storage request', async () => {

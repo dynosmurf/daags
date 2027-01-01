@@ -2,6 +2,7 @@ import { Entity, Mutation } from '@daags/core'
 import {
   lastActivity,
   newChat,
+  newId,
   person,
   toggle,
   unread,
@@ -256,7 +257,7 @@ async function simulateReply(chatId: string, sent: Message) {
         text = 'Hey! 👋 How’s it going?'
       }
       room.messages.push({
-        id: crypto.randomUUID(),
+        id: newId(),
         author: sender,
         at: Date.now(),
         text
@@ -318,7 +319,7 @@ export const sendMessage = new Mutation(
       message: {
         ...draft,
         text,
-        id: crypto.randomUUID(),
+        id: newId(),
         author: viewer.getState()!,
         at: Date.now()
       },

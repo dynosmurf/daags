@@ -67,6 +67,14 @@ export function toggle(list: string[] = [], id: string) {
     : [...list, id]
 }
 
+// A phone reaching the local dev server over HTTP may lack randomUUID.
+export function newId() {
+  return (
+    crypto.randomUUID?.() ??
+    crypto.getRandomValues(new Uint32Array(4)).join('-')
+  )
+}
+
 export function newChat(
   chats: Chat[],
   viewer: string,
@@ -89,7 +97,7 @@ export function newChat(
     }
   }
   const chat: Chat = {
-    id: crypto.randomUUID(),
+    id: newId(),
     title: ids.length > 1 ? name.trim() : undefined,
     members: [viewer, ...ids],
     created: Date.now(),
