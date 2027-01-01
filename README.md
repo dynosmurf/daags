@@ -27,7 +27,7 @@ pnpm --filter example-chat-app dev
 ```
 
 - Send a message in **Weekend Crew** and wait for a simulated reply. Press **Enter** to send or **Shift+Enter** for a new line. The message menu lets you react, reply or save a message.
-- Open **State graph** and select `outbox`. In **Demo settings**, enable **Fail the next send**. Send a message, then choose **Retry**. Select a `change outbox` event to inspect the pending or failed message, then choose **follow latest** to see the queue clear.
+- In **Demo settings**, enable **Fail the next send**. Open **Weekend Crew**, send a message and choose **Retry**. Once it arrives, open **State graph** and select `outbox`. Choose an earlier `change outbox` event to inspect the pending or failed message, then **follow latest** to see the cleared queue. The graph records events even while the panel is closed.
 - To try both sides, open the same URL in two tabs of the same browser profile. In **Demo settings**, turn off **Simulated replies** in both tabs and choose **Maya Chen** in one. Open **Weekend Crew** in both tabs.
 
 In [the chat graph](examples/chat-app/src/state.ts), `workspace` loads from IndexedDB. Together with `viewer` and `roomId`, it determines the inbox and active conversation. The `timeline` entity combines delivered messages with the current user's pending and failed sends.

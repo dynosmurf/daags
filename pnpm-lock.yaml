@@ -126,6 +126,9 @@ importers:
       '@vitejs/plugin-react':
         specifier: ^4.3.4
         version: 4.3.4(vite@4.5.9(@types/node@20.17.17))
+      example-chat-app:
+        specifier: workspace:*
+        version: link:../chat-app
       vite:
         specifier: ^4.5.0
         version: 4.5.9(@types/node@20.17.17)
