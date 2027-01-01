@@ -92,3 +92,21 @@ it('hides details for a node absent from a past snapshot, even with a built-in n
     History.clear()
   }
 })
+
+it('can start on a specific node and switch nodes with the keyboard', () => {
+  const first = new Entity('preview', [], () => 17)
+  const second = new Entity('details', [first], () => 42)
+  second.mount()
+  const view = render(<StateGraph initialNode="preview" />)
+  try {
+    expect(view.container.querySelector('pre')?.textContent).toBe('17')
+    const node = screen.getByRole('button', { name: 'details' })
+    fireEvent.keyDown(node, { key: 'Enter' })
+    expect(node.getAttribute('aria-pressed')).toBe('true')
+    expect(view.container.querySelector('pre')?.textContent).toBe('42')
+  } finally {
+    view.unmount()
+    second.unmount()
+    History.clear()
+  }
+})
