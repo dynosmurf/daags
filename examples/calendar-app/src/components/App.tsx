@@ -18,7 +18,7 @@ function App() {
   const activeDateVal = useEntity(activeDate)
   const selected = useEntityState(activeEvent)
   const activeEventVal = selected.status === 'idle' ? selected.value : null
-  const editingActiveEventVal = useEntity(editingActiveEvent)
+  const editor = useEntity(editingActiveEvent)
   const { value: calendarsVal, status } = useEntityState(calendars)
   const activeCalendarVal = useEntity(activeCalendar)
   const setActiveCalendar = useMutation(setCalendarId)
@@ -31,7 +31,7 @@ function App() {
         pane.current.scrollIntoView({ block: 'start' })
       }
     }
-  }, [activeDateVal, activeEventVal, editingActiveEventVal])
+  }, [activeDateVal, activeEventVal, editor])
 
   if (status === 'error') {
     return (
@@ -46,7 +46,7 @@ function App() {
 
   const isLoaded = calendarsVal !== null
 
-  const isAsideActive = activeEventVal || activeDateVal !== null
+  const isAsideActive = editor || activeEventVal || activeDateVal !== null
 
   return (
     <div
@@ -89,13 +89,13 @@ function App() {
               isAsideActive ? 'flex-[1_0_min(100%,300px)] min-w-0' : 'hidden'
             }
           >
-            {activeDateVal && !activeEventVal && !editingActiveEventVal && (
+            {activeDateVal && !activeEventVal && !editor && (
               <DayView key={JSON.stringify(activeDateVal)} />
             )}
 
-            {!editingActiveEventVal && activeEventVal && <EventView />}
+            {!editor && activeEventVal && <EventView />}
 
-            {editingActiveEventVal && <EventEdit />}
+            {editor && <EventEdit key={editor.session} editor={editor} />}
           </aside>
         </div>
       )}

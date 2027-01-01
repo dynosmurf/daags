@@ -1,45 +1,31 @@
-import { useState, useCallback } from 'react'
+import { useState } from 'react'
 import { getTime, setTime } from '../dates'
 import {
-  IEvent,
-  activeEvent,
-  activeDate,
-  setEditingActiveEvent,
+  type EventEditor,
+  closeEditor,
   createEventMutation,
   updateEventMutation,
-  getDefaultEvent,
-  eventAPI,
-  activeCalendar
+  eventAPI
 } from '../entities'
 import { useEntity, useMutation } from '@daags/hooks'
 import { Spinner } from './ui/Spinner'
 
-export function EventEdit() {
-  const event = useEntity(activeEvent)
-  const day = useEntity(activeDate)
-  const isNew = event === null
-  const setEditingActiveEventFn = useMutation(setEditingActiveEvent)
-  const activeCalendarVal = useEntity(activeCalendar)
+export function EventEdit({ editor }: { editor: EventEditor }) {
+  const isNew = editor.mode === 'create'
+  const close = useMutation(closeEditor)
   const createEvent = useMutation(createEventMutation)
   const updateEvent = useMutation(updateEventMutation)
-  const eventAPIVal = useEntity(eventAPI)
-
-  const isRequestPending =
-    Object.values(eventAPIVal?.updateRequests ?? {}).some(
-      (request) => request.id === event?.id
-    ) || Object.keys(eventAPIVal?.createRequests ?? {}).length > 0
-
-  const handleUnfocus = useCallback(() => {
-    setEditingActiveEventFn(false)
-  }, [setEditingActiveEventFn])
-
-  const [localEvent, setLocalEvent] = useState<IEvent>(
-    event ?? getDefaultEvent(day)
+  const requests = useEntity(eventAPI)
+  const pending = isNew ? requests?.createRequests : requests?.updateRequests
+  const requestId = isNew ? String(editor.session) : editor.event.id
+  const isRequestPending = Object.values(pending ?? {}).some(
+    (request) => request.id === requestId
   )
 
+  const [localEvent, setLocalEvent] = useState(editor.event)
   const [error, setError] = useState<string | null>(null)
   const handleSave = async () => {
-    if (isRequestPending || !activeCalendarVal) {
+    if (isRequestPending) {
       return
     }
     if (
@@ -52,11 +38,11 @@ export function EventEdit() {
     setError(null)
     try {
       if (isNew) {
-        await createEvent({ ...localEvent, calendarId: activeCalendarVal.id })
+        await createEvent(localEvent, editor.session)
       } else {
         await updateEvent(localEvent)
       }
-      setEditingActiveEventFn(false)
+      close(editor.session)
     } catch {
       setError('Could not save the event. Please try again.')
     }
@@ -79,7 +65,7 @@ export function EventEdit() {
           type="button"
           className="text-gray-400 bg-transparent hover:bg-gray-200 hover:text-gray-900 rounded-lg text-sm w-8 h-8 ml-auto inline-flex justify-center items-center dark:hover:bg-gray-600 dark:hover:text-white"
           data-modal-hide="default-modal"
-          onClick={handleUnfocus}
+          onClick={() => close(editor.session)}
         >
           <svg
             className="w-3 h-3"
@@ -99,7 +85,10 @@ export function EventEdit() {
         </button>
       </div>
       <div>
-        <div className="flex flex-col justify-between p-4">
+        <fieldset
+          disabled={isRequestPending}
+          className="flex flex-col justify-between p-4"
+        >
           <div className="pb-2">
             <label className="font-thin text-sm">Title</label>
             <input
@@ -125,7 +114,7 @@ export function EventEdit() {
                 onChange={(e) =>
                   setLocalEvent({
                     ...localEvent,
-                    startTime: setTime(localEvent.date, e.target.value)
+                    startTime: setTime(localEvent.startTime, e.target.value)
                   })
                 }
               />
@@ -143,7 +132,7 @@ export function EventEdit() {
                 onChange={(e) =>
                   setLocalEvent({
                     ...localEvent,
-                    endTime: setTime(localEvent.date, e.target.value)
+                    endTime: setTime(localEvent.endTime, e.target.value)
                   })
                 }
               />
@@ -160,7 +149,7 @@ export function EventEdit() {
               }
             />
           </div>
-        </div>
+        </fieldset>
         <div className="flex justify-end p-4 border-t rounded-b dark:border-gray-600">
           {error && <p role="alert">{error}</p>}
           <button

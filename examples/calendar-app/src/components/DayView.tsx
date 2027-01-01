@@ -4,7 +4,7 @@ import {
   setActiveEventId,
   setActiveDate,
   deleteEventMutation,
-  setEditingActiveEvent,
+  openEditor,
   eventAPI
 } from '../entities'
 import { useEntity, useEntityState, useMutation } from '@daags/hooks'
@@ -39,7 +39,7 @@ export function DayView() {
   const eventAPIVal = useEntity(eventAPI)
 
   const deleteEventFn = useMutation(deleteEventMutation)
-  const setEditingActiveEventFn = useMutation(setEditingActiveEvent)
+  const openEditorFn = useMutation(openEditor)
 
   const [deleteError, setDeleteError] = useState(false)
   if (activeDateVal === null) {
@@ -140,7 +140,7 @@ export function DayView() {
           type="button"
           className="text-white bg-blue-700 hover:bg-blue-500 focus:ring-4 focus:outline-none focus:ring-blue-300 font-medium rounded-lg text-sm px-5 py-2.5 text-center dark:bg-blue-600 dark:hover:bg-blue-700 dark:focus:ring-blue-800"
           onClick={() => {
-            setEditingActiveEventFn(true)
+            openEditorFn('create')
           }}
         >
           Add Event

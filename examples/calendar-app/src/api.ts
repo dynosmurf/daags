@@ -16,17 +16,21 @@ const eventTitles = [
   'Sales meeting',
   'Movie Night'
 ]
-// Seed the visible local day, even on a UTC month boundary.
-const today = new Date()
-today.setHours(0, 0, 0, 0)
-const events = eventTitles.map((title, i) => ({
-  title,
-  date: today,
-  startTime: new Date(new Date(today).setHours(i)),
-  endTime: new Date(new Date(today).setHours(i + 1)),
-  description: `This is event ${i}`,
-  calendarId: '1'
-}))
+// Use elapsed hours from local midnight so every seed has a positive
+// duration, including on days when the local clock skips 2 AM.
+export function seedEvents(date: Date) {
+  const midnight = new Date(date)
+  midnight.setHours(0, 0, 0, 0)
+  const hour = (i: number) => new Date(midnight.getTime() + i * 3600000)
+  return eventTitles.map((title, i) => ({
+    title,
+    date: midnight,
+    startTime: hour(i),
+    endTime: hour(i + 1),
+    description: `This is event ${i}`,
+    calendarId: '1'
+  }))
+}
 
 function parseEvent(body: string): IEvent {
   const event = JSON.parse(body)
@@ -43,7 +47,7 @@ export default function () {
     seeds(server) {
       server.db.loadData({
         calendars,
-        events
+        events: seedEvents(new Date())
       })
     },
     routes() {

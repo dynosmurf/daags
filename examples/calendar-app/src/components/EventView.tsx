@@ -1,9 +1,5 @@
 import { useCallback } from 'react'
-import {
-  activeEvent,
-  setActiveEventId,
-  setEditingActiveEvent
-} from '../entities'
+import { activeEvent, setActiveEventId, openEditor } from '../entities'
 import { useEntity, useMutation } from '@daags/hooks'
 import { format } from 'date-fns'
 
@@ -11,15 +7,15 @@ export function EventView() {
   const event = useEntity(activeEvent)
 
   const setActiveEventIdFn = useMutation(setActiveEventId)
-  const setEditingActiveEventFn = useMutation(setEditingActiveEvent)
+  const openEditorFn = useMutation(openEditor)
 
   const handleUnfocus = useCallback(() => {
     setActiveEventIdFn(null)
   }, [setActiveEventIdFn])
 
   const handleEdit = useCallback(() => {
-    setEditingActiveEventFn(true)
-  }, [setEditingActiveEventFn])
+    openEditorFn('edit')
+  }, [openEditorFn])
 
   if (event === null) {
     return null

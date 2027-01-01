@@ -10,6 +10,7 @@ import {
 } from '@testing-library/react'
 import type { Window } from 'happy-dom'
 import App from '../src/components/App'
+import { seedEvents } from '../src/api'
 import { CalMonth, getDaysInMonth, parseDay, parseMonth } from '../src/dates'
 import {
   currentMonthEvents,
@@ -32,6 +33,7 @@ const request = vi.fn(async (path: string, options?: RequestInit) => {
 
 beforeEach(() => {
   dom.setURL(url)
+  window.dispatchEvent(new Event('popstate'))
   // This version of happy-dom does not implement history traversal.
   vi.spyOn(history, 'pushState').mockImplementation((_, __, location) =>
     dom.setURL(String(location))
@@ -128,4 +130,126 @@ it('retries failed reads and avoids showing a day in the adjacent month', async 
   fireEvent.click(screen.getByText('Retry'))
   await screen.findByText('Meeting')
   expect(within(app.container).getAllByText('Meeting')).toHaveLength(1)
+})
+
+function delayedResponse() {
+  let resolve!: (value: Response) => void
+  const promise = new Promise<Response>((done) => {
+    resolve = done
+  })
+  request.mockReturnValueOnce(promise)
+  return async (value: unknown) => {
+    await act(async () => resolve(reply(value)))
+  }
+}
+
+it.each(['before', 'after'])(
+  'creates on the selected day when saving %s the new month loads',
+  async (timing) => {
+    const old = {
+      ...getDefaultEvent({ year: 2026, month: 4, date: 18 }),
+      title: 'April meeting',
+      id: '1',
+      calendarId: '1'
+    }
+    dom.setURL(url + '&activeEventId=1')
+    render(<App />)
+    await screen.findByText('April 2026')
+    request.mockResolvedValueOnce(reply([old]))
+    await act(async () => {
+      currentMonthEvents.refresh()
+      await currentMonthEvents.pendingPromise
+    })
+    await screen.findByText('Edit Event')
+    const finish = delayedResponse()
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    fireEvent.click(screen.getByRole('button', { name: 'May 10, 2026' }))
+    fireEvent.click(screen.getByText('Add Event'))
+    const title = screen.getByPlaceholderText('Title')
+    expect(title).toHaveProperty('value', '')
+    fireEvent.change(title, { target: { value: 'May meeting' } })
+    if (timing === 'after') {
+      await finish([])
+    }
+    expect(screen.getByText('Create Event')).toBeTruthy()
+    fireEvent.click(screen.getByText('Save'))
+    if (timing === 'before') {
+      await finish([])
+    }
+    await screen.findByText('Add Event')
+    const writes = request.mock.calls.filter(([, options]) => options?.method)
+    expect(writes).toHaveLength(1)
+    const [path, options] = writes[0]
+    expect(path).toBe('/api/calendar/1/events')
+    expect(options?.method).toBe('POST')
+    const draft = JSON.parse(String(options?.body))
+    expect(draft).not.toHaveProperty('id')
+    expect(draft.title).toBe('May meeting')
+    expect(new Date(draft.date)).toEqual(new Date(2026, 4, 10, 9))
+  }
+)
+
+it('keeps a newer draft open when the previous save finishes', async () => {
+  render(<App />)
+  fireEvent.click(await screen.findByText('Add Event'))
+  fireEvent.change(screen.getByPlaceholderText('Title'), {
+    target: { value: 'First' }
+  })
+  const finish = delayedResponse()
+  fireEvent.click(screen.getByText('Save'))
+  expect(screen.getByText('Save')).toHaveProperty('disabled', true)
+  fireEvent.click(screen.getByRole('button', { name: 'April 19, 2026' }))
+  fireEvent.click(screen.getByText('Add Event'))
+  fireEvent.change(screen.getByPlaceholderText('Title'), {
+    target: { value: 'Second' }
+  })
+  await finish({ id: '6' })
+  expect(screen.getByDisplayValue('Second')).toBeTruthy()
+  expect(screen.getByText('Save')).toHaveProperty('disabled', false)
+})
+
+it('accepts a committed POST without reading its unused body', async () => {
+  render(<App />)
+  fireEvent.click(await screen.findByText('Add Event'))
+  fireEvent.change(screen.getByPlaceholderText('Title'), {
+    target: { value: 'Single' }
+  })
+  request.mockResolvedValueOnce(new Response(null, { status: 201 }))
+  fireEvent.click(screen.getByText('Save'))
+  await screen.findByText('Add Event')
+  expect(
+    request.mock.calls.filter(([, o]) => o?.method === 'POST')
+  ).toHaveLength(1)
+  expect(screen.queryByRole('alert')).toBeNull()
+})
+
+it('preserves the month inferred from a date-only link on close', async () => {
+  dom.setURL('http://localhost/calendar/1?activeDate=2025-7-4')
+  render(<App />)
+  await screen.findByText('July 4th, 2025')
+  fireEvent.click(screen.getByText('Close modal'))
+  expect(window.location.search).toBe('?activeMonth=2025-7')
+  expect(screen.getByText('July 2025')).toBeTruthy()
+})
+
+it('keeps one-hour events across the spring DST change', () => {
+  vi.stubEnv('TZ', 'America/Los_Angeles')
+  try {
+    for (const event of seedEvents(new Date(2027, 2, 14))) {
+      expect(event.endTime.getTime() - event.startTime.getTime()).toBe(3600000)
+    }
+  } finally {
+    vi.unstubAllEnvs()
+  }
+})
+
+it('retains the original times when a time field is cleared', async () => {
+  render(<App />)
+  fireEvent.click(await screen.findByText('Add Event'))
+  for (const label of ['Start Time', 'End Time']) {
+    const input = screen.getByLabelText<HTMLInputElement>(label)
+    const time = input.value
+    fireEvent.change(input, { target: { value: '' } })
+    expect(input.value).toBe(time)
+  }
 })

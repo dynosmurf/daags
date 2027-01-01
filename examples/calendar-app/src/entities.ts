@@ -48,7 +48,7 @@ const urlState = new Entity('urlState' as const, [], () => window.location.href)
 // One navigation must produce one history entry and one graph update.
 function syncLocation() {
   Entity.batch(() => {
-    isEditingActiveEvent = false
+    editor = null
     editingActiveEvent.handleParentChange()
     urlState.handleParentChange()
   })
@@ -63,6 +63,11 @@ function navigate(url: URL) {
 }
 
 function clearSelection(url: URL) {
+  // A date-only link gets its month from the selection being removed.
+  const day = parseDay(url.searchParams.get('activeDate'))
+  if (day && !parseMonth(url.searchParams.get('activeMonth'))) {
+    url.searchParams.set('activeMonth', `${day.year}-${day.month}`)
+  }
   url.searchParams.delete('activeDate')
   url.searchParams.delete('activeEventId')
 }
@@ -170,15 +175,15 @@ async function writeEvent(
 export const createEventMutation = new Mutation(
   'createEvent',
   [eventAPI, eventRevision],
-  async (_, event: IEvent) => {
-    const response = await writeEvent(
+  // The refreshed list supplies the assigned ID. A committed POST must not
+  // become retryable just because its optional response body is unreadable.
+  (_, event: IEvent, session: number) =>
+    writeEvent(
       createRequests,
       `/api/calendar/${event.calendarId}/events`,
-      { method: 'POST', body: JSON.stringify({ ...event, id: undefined }) }
+      { method: 'POST', body: JSON.stringify({ ...event, id: undefined }) },
+      String(session)
     )
-    const saved = await response.json()
-    return { ...event, id: saved.id }
-  }
 )
 export const updateEventMutation = new Mutation(
   'updateEvent',
@@ -401,19 +406,57 @@ export const activeEvent = new Entity(
 
 /* editingActiveEvent */
 
-let isEditingActiveEvent = false
+export interface EventEditor {
+  session: number
+  mode: 'create' | 'edit'
+  event: IEvent
+}
+
+let editor: EventEditor | null = null
+let nextSession = 0
 
 export const editingActiveEvent = new Entity(
-  'editingActiveEvent' as const,
+  'editingActiveEvent',
   [],
-  () => isEditingActiveEvent
+  () => editor
 )
 
-export const setEditingActiveEvent = new Mutation(
-  'setEditingActiveEvent' as const,
+// Pin the draft and operation to the click. A pending query can still hold
+// the previous selection, and a later refresh must not change this draft.
+export const openEditor = new Mutation(
+  'openEditor',
+  [editingActiveEvent, activeCalendar, activeDate, activeEvent],
+  (deps, mode: EventEditor['mode']) => {
+    const calendar = deps.activeCalendar.getState()
+    if (!calendar) {
+      return
+    }
+    let event: IEvent
+    if (mode === 'create') {
+      const day = deps.activeDate.getState()
+      if (!day) {
+        return
+      }
+      event = { ...getDefaultEvent(day), calendarId: calendar.id }
+    } else {
+      const { status, value } = deps.activeEvent.getSnapshot()
+      if (status !== 'idle' || !value || value.calendarId !== calendar.id) {
+        return
+      }
+      event = value
+    }
+    editor = { session: ++nextSession, mode, event }
+    deps.editingActiveEvent.refresh()
+  }
+)
+
+export const closeEditor = new Mutation(
+  'closeEditor',
   [editingActiveEvent],
-  (deps, val: boolean) => {
-    isEditingActiveEvent = val
-    deps.editingActiveEvent.handleParentChange()
+  (deps, session: number) => {
+    if (editor?.session === session) {
+      editor = null
+      deps.editingActiveEvent.refresh()
+    }
   }
 )
