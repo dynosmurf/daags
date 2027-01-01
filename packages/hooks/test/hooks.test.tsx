@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
-import { expect, it } from 'vitest'
-import { act, renderHook } from '@testing-library/react'
+import { useSubscription } from '../src/hooks'
+import { expect, it, vi } from 'vitest'
+import { act, render, renderHook } from '@testing-library/react'
 import { Entity } from '@daags/core'
 import { useEntity, useEntityState } from '../src'
 
@@ -35,4 +36,35 @@ it('exposes loading, errors and recovery without requiring a new value', async (
   await act(async () => data.refresh())
   expect(result.current).toEqual({ value: null, status: 'idle', error: null })
   unmount()
+})
+
+it('releases the subscription if a pending observer throws during setup', async () => {
+  const source = new Entity('source', [], () => 5)
+  const child = new Entity('child', [source], async () => source.getState())
+  child.onChange(() => {
+    if (child.pendingPromise) {
+      throw new Error('observer failed')
+    }
+  })
+  const { result, unmount } = renderHook(() => useSubscription(child))
+  const notify = vi.fn()
+  expect(() => result.current(notify)).toThrow('observer failed')
+  unmount()
+  await Promise.resolve()
+  expect(child.getDirectMounts()).toBe(0)
+  expect(source.getTotalMounts()).toBe(0)
+  expect(child.listenerCallers).toHaveLength(1)
+  expect(child.getState()).toBeNull()
+})
+
+it('keeps the component name in inspector metadata across rerenders', () => {
+  const item = new Entity('item', [], () => 1)
+  function NamedWidget() {
+    return <output>{useEntity(item)}</output>
+  }
+  const view = render(<NamedWidget />)
+  view.rerender(<NamedWidget />)
+  expect(item.inspect().listenerCallers).toEqual(['NamedWidget'])
+  view.unmount()
+  expect(item.inspect().listenerCallers).toEqual([])
 })

@@ -273,11 +273,27 @@ function notify(listeners: (() => void)[], errors: unknown[]) {
   }
 }
 
-function throwListenerErrors(errors: unknown[]) {
-  if (errors.length) {
-    throw errors.length === 1
+function reportObserverError(error: unknown) {
+  if (typeof reportError === 'function') {
+    reportError(error)
+  } else {
+    // eslint-disable-next-line no-console
+    console.error(error)
+  }
+}
+
+function handleListenerErrors(errors: unknown[], reportOnly = false) {
+  if (!errors.length) {
+    return
+  }
+  const error =
+    errors.length === 1
       ? errors[0]
       : new AggregateError(errors, 'Entity observers failed')
+  if (reportOnly) {
+    reportObserverError(error)
+  } else {
+    throw error
   }
 }
 
@@ -290,7 +306,7 @@ export class Entity<
   private static queued = new Set<AnyEntity>()
   private static changed = new Set<AnyEntity>()
   private static mountEvents: [AnyEntity, 'mount' | 'unmount'][] = []
-  private static batchDepth = 0
+  private static batching = false
 
   private parents: D
   private valueFn: () => T | Promise<T>
@@ -363,7 +379,7 @@ export class Entity<
   public notifyListeners() {
     const errors: unknown[] = []
     notify(this.listeners, errors)
-    throwListenerErrors(errors)
+    handleListenerErrors(errors)
   }
 
   public getParents() {
@@ -451,6 +467,7 @@ export class Entity<
     }
     const first = delta === 1 && this.mounts === 1
     if (!this.isMounted()) {
+      Entity.changed.delete(this)
       ++this.generation
       this.pendingPromise = null
       this.pendingParentCount = 0
@@ -473,55 +490,66 @@ export class Entity<
   // Process a synchronous group of writes as a single update. Mark a node
   // once during traversal, then reverse postorder puts every parent first.
   public static batch<R>(action: () => R): R {
-    Entity.batchDepth++
-    try {
+    if (Entity.batching) {
       return action()
+    }
+    Entity.batching = true
+    const errors: unknown[] = []
+    let result: R | undefined
+    let completed = false
+    try {
+      result = action()
+      completed = true
+      return result
     } finally {
       try {
-        if (Entity.batchDepth === 1) {
-          Entity.flush()
-        }
+        Entity.flush(errors)
       } finally {
-        Entity.batchDepth--
+        Entity.batching = false
+      }
+      // A failed observer must not replace an action error or lose an
+      // in-flight write and leave its rejection without a caller.
+      if (errors.length) {
+        handleListenerErrors(errors, !completed || result instanceof Promise)
       }
     }
   }
 
-  private static flush() {
-    const errors: unknown[] = []
+  private static flush(errors: unknown[]) {
     while (
       Entity.mountEvents.length ||
       Entity.queued.size ||
       Entity.changed.size
     ) {
-      for (const [node, type] of Entity.mountEvents.splice(0)) {
+      // The live queue also includes setup triggered by other mount observers.
+      for (const [node, type] of Entity.mountEvents) {
         History.record(node, type)
         notify(node.mountListeners, errors)
       }
+      Entity.mountEvents.length = 0
       const visited = new Set<AnyEntity>()
-      const order: AnyEntity[] = []
+      const order: [AnyEntity, number][] = []
       const visit = (node: AnyEntity) => {
         if (!node.isMounted() || visited.has(node)) {
           return
         }
         visited.add(node)
         node.children.forEach(visit)
-        order.push(node)
+        order.push([node, node.generation])
       }
       Entity.queued.forEach(visit)
       Entity.queued.clear()
-      for (const node of order.reverse()) {
-        node.evaluate()
-      }
-      const notifications = [...Entity.changed]
-      Entity.changed.clear()
-      for (const node of notifications) {
-        if (node.isMounted()) {
-          notify(node.listeners, errors)
+      for (const [node, generation] of order.reverse()) {
+        // A history subscriber can release or remount a branch mid-pass.
+        if (generation === node.generation) {
+          node.evaluate()
         }
       }
+      for (const node of Entity.changed) {
+        Entity.changed.delete(node)
+        notify(node.listeners, errors)
+      }
     }
-    throwListenerErrors(errors)
   }
 
   public handleParentChange() {
@@ -583,16 +611,7 @@ export class Entity<
             (value) => this.settle(generation, { value }),
             (error) => this.settle(generation, { error })
           )
-          .catch((error) => {
-            // A subscriber can throw after the async value has been committed.
-            // There is no synchronous caller to receive that exception.
-            if (typeof reportError === 'function') {
-              reportError(error)
-            } else {
-              // eslint-disable-next-line no-console
-              console.error(error)
-            }
-          })
+          .catch(reportObserverError)
       } else {
         this.commit(result)
       }

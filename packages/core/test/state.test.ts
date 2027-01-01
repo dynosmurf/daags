@@ -423,3 +423,93 @@ it('records partial settlement and topology changes without rewriting older fram
     stop()
   }
 })
+
+it('runs setup for a nested mount before reading its initial value', () => {
+  let value = 1
+  const first = new Entity('first', [], () => 0)
+  const second = new Entity('second', [], () => value)
+  const seen: (number | null)[] = []
+  first.onMountChange(() => second.mount())
+  second.onMountChange(() => {
+    value = 42
+  })
+  second.onChange(() => seen.push(second.getState()))
+  first.mount()
+  expect(seen).toEqual([42])
+})
+
+it('preserves a mutation failure when its observer also throws', async () => {
+  let value = 0
+  const node = new Entity('node', [], () => value)
+  node.mount()
+  const observerError = new Error('observer')
+  node.onChange(() => {
+    throw observerError
+  })
+  const report = vi.fn()
+  vi.stubGlobal('reportError', report)
+  const failure = new Error('write failed')
+  const write = deferred<number>()
+  const save = new Mutation('save', [node], () => {
+    value++
+    node.refresh()
+    return write.promise
+  })
+  try {
+    const result = save.getFn()()
+    expect(result).toBe(write.promise)
+    write.reject(failure)
+    await expect(result).rejects.toBe(failure)
+    expect(report).toHaveBeenCalledWith(observerError)
+    expect(() =>
+      Entity.batch(() => {
+        value++
+        node.refresh()
+        throw failure
+      })
+    ).toThrow(failure)
+    expect(report).toHaveBeenCalledTimes(2)
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+it('skips a released child even if history removed it mid-traversal', async () => {
+  let value = 1
+  const source = new Entity('source', [], () => value)
+  const run = vi.fn(async () => source.getState())
+  const child = new Entity('child', [source], run)
+  child.mount()
+  await child.pendingPromise
+  const stop = History.subscribe(() => {
+    stop()
+    child.unmount()
+  })
+  value++
+  source.refresh()
+  expect(run).toHaveBeenCalledTimes(1)
+  expect(child.getSnapshot()).toEqual({
+    value: null,
+    status: 'idle',
+    error: null
+  })
+  expect(child.pendingPromise).toBeNull()
+})
+
+it('drops stale notifications when a listener reactivates a child', () => {
+  let value = 1
+  const source = new Entity('source', [], () => value)
+  const child = new Entity('child', [source], () => 2 * source.getState()!)
+  child.mount()
+  const reset = () => {
+    source.cancelOnChange(reset)
+    child.unmount()
+    child.mount()
+  }
+  const seen: (number | null)[] = []
+  child.onChange(() => seen.push(child.getState()))
+  source.onChange(reset)
+  value++
+  source.refresh()
+  expect(seen).toEqual([4])
+})

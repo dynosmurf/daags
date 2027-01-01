@@ -1,14 +1,30 @@
-import { useSyncExternalStore, useCallback, useMemo } from 'react'
+import { useSyncExternalStore, useCallback, useMemo, useRef } from 'react'
 import type { Entity, Mutation } from '@daags/core'
 
-function useSubscription<T>(entity: Entity<T, string>) {
+export function useSubscription<T>(entity: Entity<T, string>) {
+  // Best-effort inspector label, captured once per hook instead of on each render.
+  const caller = useRef<string>()
+  if (caller.current === undefined) {
+    const stack = new Error().stack
+    const frames = typeof stack === 'string' ? stack.split('\n', 4) : []
+    const frame = frames[frames[0]?.startsWith('Error') ? 3 : 2]
+    caller.current =
+      frame?.trim().match(/^(?:at )?([\w$.]+)(?:\s|@)/)?.[1] ?? ''
+  }
   return useCallback(
     (notify: () => void) => {
-      entity.onChange(notify)
-      entity.mount()
-      return () => {
+      const release = () => {
         entity.cancelOnChange(notify)
         entity.unmount()
+      }
+      entity.onChange(notify, caller.current)
+      try {
+        entity.mount()
+        return release
+      } catch (error) {
+        // React never receives a cleanup function when setup fails.
+        release()
+        throw error
       }
     },
     [entity]
