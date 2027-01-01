@@ -232,16 +232,28 @@ it('preserves the month inferred from a date-only link on close', async () => {
   expect(screen.getByText('July 2025')).toBeTruthy()
 })
 
-it('keeps one-hour events across the spring DST change', () => {
-  vi.stubEnv('TZ', 'America/Los_Angeles')
-  try {
-    for (const event of seedEvents(new Date(2027, 2, 14))) {
-      expect(event.endTime.getTime() - event.startTime.getTime()).toBe(3600000)
+it.each([
+  [3, 14],
+  [11, 7]
+])(
+  'keeps one-hour events outside ambiguous times on 2027-%i-%i',
+  (month, date) => {
+    vi.stubEnv('TZ', 'America/Los_Angeles')
+    try {
+      for (const event of seedEvents(new Date(2027, month - 1, date, 12))) {
+        expect(event.endTime.getHours() - event.startTime.getHours()).toBe(1)
+        expect(event.startTime.getTimezoneOffset()).toBe(
+          event.endTime.getTimezoneOffset()
+        )
+        expect(event.endTime.getTime() - event.startTime.getTime()).toBe(
+          3600000
+        )
+      }
+    } finally {
+      vi.unstubAllEnvs()
     }
-  } finally {
-    vi.unstubAllEnvs()
   }
-})
+)
 
 it('retains the original times when a time field is cleared', async () => {
   render(<App />)
@@ -253,3 +265,54 @@ it('retains the original times when a time field is cleared', async () => {
     expect(input.value).toBe(time)
   }
 })
+
+it.each(['PUT', 'DELETE'])(
+  'prevents editing a stale event while its %s is still pending',
+  async (method) => {
+    const meeting = {
+      ...getDefaultEvent({ year: 2026, month: 4, date: 18 }),
+      title: 'Meeting',
+      id: '1',
+      calendarId: '1'
+    }
+    render(<App />)
+    await screen.findByText('April 2026')
+    request.mockResolvedValueOnce(reply([meeting]))
+    await act(async () => {
+      currentMonthEvents.refresh()
+      await currentMonthEvents.pendingPromise
+    })
+    const pane = within(screen.getByRole('complementary'))
+    const finish = delayedResponse()
+    if (method === 'PUT') {
+      fireEvent.click(pane.getByText('Meeting'))
+      fireEvent.click(pane.getByText('Edit Event'))
+      fireEvent.change(pane.getByPlaceholderText('Title'), {
+        target: { value: 'Renamed' }
+      })
+      fireEvent.click(pane.getByText('Save'))
+      fireEvent.click(pane.getByText('Close modal'))
+    } else {
+      fireEvent.click(pane.getByRole('button', { name: 'Delete Meeting' }))
+      await act(async () => {
+        dom.setURL(url + '&activeEventId=1')
+        window.dispatchEvent(new Event('popstate'))
+      })
+    }
+    const edit = pane.getByText('Edit Event')
+    const blocked = (edit as HTMLButtonElement).disabled
+    fireEvent.click(edit)
+    request.mockResolvedValueOnce(
+      reply(method === 'PUT' ? [{ ...meeting, title: 'Renamed' }] : [])
+    )
+    await finish(true)
+    expect(blocked).toBe(true)
+    expect(pane.queryByPlaceholderText('Title')).toBeNull()
+    if (method === 'PUT') {
+      fireEvent.click(await pane.findByText('Edit Event'))
+      expect(pane.getByDisplayValue('Renamed')).toBeTruthy()
+    } else {
+      expect(await pane.findByText('No events')).toBeTruthy()
+    }
+  }
+)

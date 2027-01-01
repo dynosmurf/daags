@@ -5,7 +5,8 @@ import {
   setActiveDate,
   deleteEventMutation,
   openEditor,
-  eventAPI
+  eventAPI,
+  isEventPending
 } from '../entities'
 import { useEntity, useEntityState, useMutation } from '@daags/hooks'
 import { Spinner } from './ui/Spinner'
@@ -45,11 +46,6 @@ export function DayView() {
   if (activeDateVal === null) {
     return null
   }
-
-  const isDeletePending = (id: string) =>
-    Object.values(eventAPIVal?.deleteRequests || {}).some(
-      (request) => request.id === id && request.status === 'pending'
-    )
 
   const activeDateObj = new Date(
     activeDateVal.year,
@@ -93,6 +89,7 @@ export function DayView() {
         {result.status === 'pending' && <Spinner />}
         {result.status === 'idle' && !events.length && <div>No events</div>}
         {events.map((event) => {
+          const pending = isEventPending(event, eventAPIVal)
           return (
             <div
               key={event.id}
@@ -100,6 +97,7 @@ export function DayView() {
             >
               <button
                 type="button"
+                disabled={pending}
                 onClick={() => setActiveEventIdFn(event.id)}
                 className="text-left hover:bg-blue-500 hover:text-white transition flex-1 px-2 py-1 mr-1 rounded-md overflow-hidden cursor-pointer"
               >
@@ -109,7 +107,7 @@ export function DayView() {
                   {format(event.endTime, 'h:mm a')}
                 </div>
               </button>
-              {!isDeletePending(event.id) && (
+              {!pending && (
                 <button
                   type="button"
                   aria-label={`Delete ${event.title}`}
@@ -124,7 +122,7 @@ export function DayView() {
                   <TrashIcon />
                 </button>
               )}
-              {isDeletePending(event.id) && (
+              {pending && (
                 <div>
                   <Spinner />
                 </div>

@@ -135,7 +135,8 @@ export const calendars = new Entity(
 )
 
 // In-flight writes are UI state. Only successful writes invalidate the event list.
-type Requests = Record<string, { status: 'pending'; id?: string }>
+type Target = Pick<IEvent, 'id' | 'calendarId'>
+type Requests = Record<string, Target & { status: 'pending' }>
 const createRequests: Requests = {}
 const deleteRequests: Requests = {}
 const updateRequests: Requests = {}
@@ -143,20 +144,30 @@ let nextRequest = 0
 let revision = 0
 const eventRevision = new Entity('eventRevision', [], () => revision)
 
-export const eventAPI = new Entity('eventAPI', [], () => ({
-  createRequests: { ...createRequests },
-  deleteRequests: { ...deleteRequests },
-  updateRequests: { ...updateRequests }
-}))
+const writes = { createRequests, deleteRequests, updateRequests }
+export const eventAPI = new Entity('eventAPI', [], () => writes)
+
+// A second edit must wait for the first write and its list refresh. Other
+// events, including drafts on the same day, can still be opened.
+export function isEventPending(
+  event: Target,
+  state: typeof writes | null = writes
+) {
+  return [state?.updateRequests, state?.deleteRequests].some((requests) =>
+    Object.values(requests ?? {}).some(
+      ({ id, calendarId }) => event.id === id && event.calendarId === calendarId
+    )
+  )
+}
 
 async function writeEvent(
   requests: Requests,
   url: string,
   options: RequestInit,
-  id?: string
+  { id, calendarId }: Target
 ) {
   const token = ++nextRequest
-  requests[token] = { status: 'pending', id }
+  requests[token] = { status: 'pending', id, calendarId }
   eventAPI.handleParentChange()
   try {
     const response = await fetch(url, options)
@@ -182,7 +193,7 @@ export const createEventMutation = new Mutation(
       createRequests,
       `/api/calendar/${event.calendarId}/events`,
       { method: 'POST', body: JSON.stringify({ ...event, id: undefined }) },
-      String(session)
+      { id: String(session), calendarId: event.calendarId }
     )
 )
 export const updateEventMutation = new Mutation(
@@ -193,7 +204,7 @@ export const updateEventMutation = new Mutation(
       updateRequests,
       `/api/calendar/${event.calendarId}/events`,
       { method: 'PUT', body: JSON.stringify(event) },
-      event.id
+      event
     )
 )
 export const deleteEventMutation = new Mutation(
@@ -204,7 +215,7 @@ export const deleteEventMutation = new Mutation(
       deleteRequests,
       `/api/calendar/${calendarId}/events/${eventId}`,
       { method: 'DELETE' },
-      eventId
+      { id: eventId, calendarId }
     )
 )
 
@@ -440,7 +451,12 @@ export const openEditor = new Mutation(
       event = { ...getDefaultEvent(day), calendarId: calendar.id }
     } else {
       const { status, value } = deps.activeEvent.getSnapshot()
-      if (status !== 'idle' || !value || value.calendarId !== calendar.id) {
+      if (
+        status !== 'idle' ||
+        !value ||
+        value.calendarId !== calendar.id ||
+        isEventPending(value)
+      ) {
         return
       }
       event = value

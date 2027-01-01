@@ -5,7 +5,8 @@ import {
   closeEditor,
   createEventMutation,
   updateEventMutation,
-  eventAPI
+  eventAPI,
+  isEventPending
 } from '../entities'
 import { useEntity, useMutation } from '@daags/hooks'
 import { Spinner } from './ui/Spinner'
@@ -16,11 +17,10 @@ export function EventEdit({ editor }: { editor: EventEditor }) {
   const createEvent = useMutation(createEventMutation)
   const updateEvent = useMutation(updateEventMutation)
   const requests = useEntity(eventAPI)
-  const pending = isNew ? requests?.createRequests : requests?.updateRequests
-  const requestId = isNew ? String(editor.session) : editor.event.id
-  const isRequestPending = Object.values(pending ?? {}).some(
-    (request) => request.id === requestId
-  )
+  const creates = Object.values(requests?.createRequests ?? {})
+  const isRequestPending = isNew
+    ? creates.some(({ id }) => id === String(editor.session))
+    : isEventPending(editor.event, requests)
 
   const [localEvent, setLocalEvent] = useState(editor.event)
   const [error, setError] = useState<string | null>(null)

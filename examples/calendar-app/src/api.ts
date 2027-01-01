@@ -16,15 +16,19 @@ const eventTitles = [
   'Sales meeting',
   'Movie Night'
 ]
-// Use elapsed hours from local midnight so every seed has a positive
-// duration, including on days when the local clock skips 2 AM.
 export function seedEvents(date: Date) {
-  const midnight = new Date(date)
-  midnight.setHours(0, 0, 0, 0)
-  const hour = (i: number) => new Date(midnight.getTime() + i * 3600000)
+  const start = new Date(date)
+  start.setHours(0, 0, 0, 0)
+  const hour = (i: number) => new Date(start.getTime() + i * 3600000)
+  // Keep all slots outside a skipped or repeated hour on clock-change days.
+  if (
+    start.getTimezoneOffset() !== hour(eventTitles.length).getTimezoneOffset()
+  ) {
+    start.setHours(9)
+  }
   return eventTitles.map((title, i) => ({
     title,
-    date: midnight,
+    date: start,
     startTime: hour(i),
     endTime: hour(i + 1),
     description: `This is event ${i}`,
