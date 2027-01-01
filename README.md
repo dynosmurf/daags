@@ -13,7 +13,7 @@ pnpm --filter example-calendar-app dev
 
 Open [the Personal calendar](http://localhost:5173/calendar/1) on the Vite server. Choose a day to create an event, or click the calendar name to switch calendars. Mirage keeps the example data in memory and resets it on reload.
 
-Select a graph node to see its inputs and value. Choose a state event to inspect the graph at that point, then **follow latest** to return to the live view. Inspecting history leaves the calendar unchanged.
+Click **Next** to move forward a month. In the graph inspector, play the **setActiveMonth** group to watch the URL change, the month update and the event list load. [Replay controls](#replay-graph-history) work in both demos.
 
 [Hosted calendar example](https://daags-calendar-example.netlify.app/calendar/1)
 
@@ -33,6 +33,16 @@ pnpm --filter example-chat-app dev
 In [the chat graph](examples/chat-app/src/state.ts), `workspace` loads from IndexedDB. Together with `viewer` and `roomId`, it determines the inbox and active conversation. The `timeline` entity combines delivered messages with the current user's pending and failed sends.
 
 Messages and photos stay in this browser for this origin. Tabs notify one another of changes using BroadcastChannel. Drafts and unsent messages last until reload. Profiles are for demonstration only. Anyone with access to this browser can switch profiles and inspect the local data.
+
+## Replay graph history
+
+In Relay, send a message and open **State graph**. Press the play icon beside **sendMessage** in **History**, or select any frame and press **Play**. Replay reads recorded snapshots. It never sends a message, repeats a request or changes the live app.
+
+- **Direct** (blue) marks a mutation, an explicit refresh or a subscription change. **Derived** (purple) marks updates that propagate through dependencies. The graph highlights a mutation's inputs, then the affected nodes and paths. Amber indicates pending work and red indicates an error.
+- Expand or collapse each action with its chevron. Toggle **Group by cause** to see a flat list. The newest frames appear first. Replay always runs in chronological order, including when actions overlap.
+- Pause, step in either direction, drag the slider or focus it and use the arrow keys. At 1×, playback advances one frame per second. **Play** at the end restarts from the oldest retained frame. Replay stops at the latest frame available when you started.
+- Select a node to pin its details, then compare **Before** and **After** when its value changes. **Unpin** follows the event again. Use **+** to zoom in and the percentage to fit the graph.
+- Click **Live** to freeze the current frame or **Follow Latest** to resume following new events. If your frame expires, the viewer returns to live state.
 
 ## Read and update state
 
@@ -71,6 +81,16 @@ function User() {
 Use `useEntity(entity)` when only the value matters. Treat returned values as read-only. Synchronous changes in a mutation run together. Use `Entity.batch(fn)` to group other synchronous updates.
 
 `History` keeps the latest 100 events by default and captures graph snapshots while the inspector is subscribed. Set `History.limit = 0` to disable recording or call `History.clear()` to drop the current history.
+
+Each history event includes a `cause` with an action ID, type and key, plus a `derived` flag. Async entity calculations keep their initiating cause automatically. If a mutation itself awaits application work, capture the callback before the first `await` to group its later refreshes with that mutation.
+
+```ts
+const save = new Mutation('save', [items], async ({ items }) => {
+  const refresh = History.bindCause(() => items.refresh())
+  await saveItems()
+  refresh()
+})
+```
 
 ## Verify changes
 

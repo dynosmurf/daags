@@ -14,8 +14,8 @@ it('records the initial mount and keeps a selected frame until it expires', () =
   History.limit = 3
   const view = render(<WithVisualization mainContent={<Counter />} />)
   try {
-    fireEvent.click(screen.getByText('counter'))
-    const initial = screen.getByText('change counter')
+    fireEvent.click(screen.getByRole('button', { name: 'counter' }))
+    const initial = screen.getByRole('button', { name: 'change counter' })
     fireEvent.click(initial)
     act(() => {
       value++
@@ -23,7 +23,7 @@ it('records the initial mount and keeps a selected frame until it expires', () =
     })
     expect(view.container.querySelector('output')?.textContent).toBe('2')
     expect(view.container.querySelector('pre')?.textContent).toBe('1')
-    fireEvent.click(screen.getByText('follow latest'))
+    fireEvent.click(screen.getByRole('button', { name: 'follow latest' }))
     expect(view.container.querySelector('pre')?.textContent).toBe('2')
     fireEvent.click(initial)
     act(() => {
@@ -57,11 +57,11 @@ it('keeps details usable for unusual errors and non-JSON state', () => {
   opaque.mount()
   const view = render(<StateGraph />)
   try {
-    fireEvent.click(screen.getByText('failed'))
+    fireEvent.click(screen.getByRole('button', { name: 'failed' }))
     expect(screen.getByText('selfStatus: error')).toBeTruthy()
-    fireEvent.click(screen.getByText('opaque'))
+    fireEvent.click(screen.getByRole('button', { name: 'opaque' }))
     expect(screen.getByText('[Unavailable]')).toBeTruthy()
-    fireEvent.click(screen.getByText('data'))
+    fireEvent.click(screen.getByRole('button', { name: 'data' }))
     const detail = view.container.querySelector('pre')?.textContent
     expect(detail).toContain('17')
     expect(detail).toContain('[Repeated reference]')
@@ -81,9 +81,9 @@ it('hides details for a node absent from a past snapshot, even with a built-in n
     act(() => first.mount())
     const late = new Entity('constructor', [], () => 2)
     act(() => late.mount())
-    fireEvent.click(screen.getByText('constructor'))
+    fireEvent.click(screen.getByRole('button', { name: 'constructor' }))
     expect(screen.getByText('Node Details')).toBeTruthy()
-    fireEvent.click(screen.getByText('change first'))
+    fireEvent.click(screen.getByRole('button', { name: 'change first' }))
     expect(screen.queryByText('Node Details')).toBeNull()
     act(() => late.unmount())
   } finally {
