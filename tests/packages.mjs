@@ -1,7 +1,6 @@
 // Exercise the tarballs without the workspace's Vite or TypeScript aliases.
 import { execFileSync } from 'node:child_process'
 import {
-  copyFileSync,
   mkdtempSync,
   mkdirSync,
   writeFileSync,
@@ -59,13 +58,30 @@ try {
     import assert from 'node:assert/strict'
     import { createElement } from 'react'
     import { renderToStaticMarkup } from 'react-dom/server'
-    import { Entity } from '@daags/core'
+    import { Entity, History, Mutation } from '@daags/core'
     import { useEntity } from '@daags/hooks'
     import { StateGraph } from '@daags/visualizer'
-    const node = new Entity('consumer', [], () => 42)
-    node.mount()
+    import { createRequire } from 'node:module'
+
+    // A dependency may use require() even when the application is ESM.
+    const require = createRequire(import.meta.url)
+    const cjs = require('@daags/core')
+    assert.equal(Entity, cjs.Entity)
+    assert.equal(History, cjs.History)
+    assert.equal(Mutation, cjs.Mutation)
+    let value = 1
+    const node = new Entity('consumer', [], () => value)
+    const child = new cjs.Entity('child', [node], () => 2 * node.getState())
+    child.mount()
+    const seen = []
+    child.onChange(() => seen.push(child.getState()))
+    value++
+    node.refresh()
+    assert.deepEqual(seen, [4])
     assert.equal(typeof useEntity, 'function')
-    assert.match(renderToStaticMarkup(createElement(StateGraph)), /consumer/)
+    assert.match(renderToStaticMarkup(createElement(StateGraph)), /child/)
+    const inspector = require('@daags/visualizer').StateGraph
+    assert.match(renderToStaticMarkup(createElement(inspector)), /consumer/)
   `
   )
   writeFileSync(
@@ -74,11 +90,23 @@ try {
     import { Entity } from '@daags/core'
     import { useEntity } from '@daags/hooks'
     import { StateGraph } from '@daags/visualizer'
+    import { read, cjsNode } from './consumer.cjs'
     const n = new Entity('n', [], async () => 42)
     const useValue = (): number | null => useEntity(n)
+    const useCjs = (): number | null => read(n)
+    const useEsm = (): number | null => useEntity(cjsNode)
   `
   )
-  copyFileSync(join(cwd, 'consumer.mts'), join(cwd, 'consumer.cts'))
+  writeFileSync(
+    join(cwd, 'consumer.cts'),
+    `
+    import { Entity } from '@daags/core'
+    import { useEntity } from '@daags/hooks'
+    import { StateGraph } from '@daags/visualizer'
+    export const cjsNode = new Entity('cjs', [], () => 1)
+    export const read = useEntity
+  `
+  )
   run(process.execPath, ['consumer.cjs'])
   run(process.execPath, ['consumer.mjs'])
   for (const [module, resolution] of [
