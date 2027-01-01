@@ -513,3 +513,17 @@ it('drops stale notifications when a listener reactivates a child', () => {
   source.refresh()
   expect(seen).toEqual([4])
 })
+
+it('records a repeated date by value without labeling it as a cycle', () => {
+  const time = new Date(2026, 8, 1)
+  const save = new Mutation(
+    'range',
+    [],
+    (_, range: { from: Date; to: Date }) => range
+  )
+  save.getFn()({ from: time, to: time })
+  const entry = History.events.at(-1)!
+  expect(entry.type === 'mutation' && entry.args).toEqual([
+    { from: time, to: time }
+  ])
+})

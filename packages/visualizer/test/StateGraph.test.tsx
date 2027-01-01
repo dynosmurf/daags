@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react'
 import { expect, it } from 'vitest'
 import { Entity, History } from '@daags/core'
 import { useEntity } from '@daags/hooks'
-import { WithVisualization } from '../src'
+import { StateGraph, WithVisualization } from '../src'
 
 it('records the initial mount and keeps a selected frame until it expires', () => {
   let value = 1
@@ -36,6 +36,40 @@ it('records the initial mount and keeps a selected frame until it expires', () =
   } finally {
     view.unmount()
     History.limit = 100
+    History.clear()
+  }
+})
+
+it('keeps details usable for unusual errors and non-JSON state', () => {
+  const failed = new Entity('failed', [], () => {
+    throw Object.create(null)
+  })
+  const cycle = { count: BigInt(17), self: {} }
+  cycle.self = cycle
+  const data = new Entity('data', [], () => cycle)
+  const opaque = new Entity('opaque', [], () => ({
+    toJSON() {
+      throw new Error('not serializable')
+    }
+  }))
+  failed.mount()
+  data.mount()
+  opaque.mount()
+  const view = render(<StateGraph />)
+  try {
+    fireEvent.click(screen.getByText('failed'))
+    expect(screen.getByText('selfStatus: error')).toBeTruthy()
+    fireEvent.click(screen.getByText('opaque'))
+    expect(screen.getByText('[Unavailable]')).toBeTruthy()
+    fireEvent.click(screen.getByText('data'))
+    const detail = view.container.querySelector('pre')?.textContent
+    expect(detail).toContain('17')
+    expect(detail).toContain('[Repeated reference]')
+  } finally {
+    view.unmount()
+    failed.unmount()
+    data.unmount()
+    opaque.unmount()
     History.clear()
   }
 })

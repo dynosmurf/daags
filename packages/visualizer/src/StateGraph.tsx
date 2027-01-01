@@ -54,6 +54,34 @@ function getGraph(
   return { graph, width, height }
 }
 
+// Inspecting a value should never take down the component being inspected.
+function formatDetails(value: unknown) {
+  try {
+    if (value instanceof Error) {
+      return String(value)
+    }
+    const seen = new WeakSet<object>()
+    return JSON.stringify(
+      value,
+      (_, part) => {
+        if (typeof part === 'bigint') {
+          return String(part)
+        }
+        if (part && typeof part === 'object') {
+          if (seen.has(part)) {
+            return '[Repeated reference]'
+          }
+          seen.add(part)
+        }
+        return part
+      },
+      2
+    )
+  } catch {
+    return '[Unavailable]'
+  }
+}
+
 export function StateGraph() {
   useSyncExternalStore(
     History.subscribe,
@@ -298,13 +326,13 @@ export function StateGraph() {
               <p>totalMounts: {activeEntity.mounts}</p>
               <p>selfStatus: {activeEntity.status}</p>
               {activeEntity.status === 'error' && (
-                <p>{String(activeEntity.error)}</p>
+                <p>{formatDetails(activeEntity.error)}</p>
               )}
               <p>pendingParents: {activeEntity.pendingParentCount} </p>
               <div>
                 value:{' '}
                 <pre className="whitespace-pre-wrap text-sm">
-                  {JSON.stringify(activeEntity.value, null, 2)}
+                  {formatDetails(activeEntity.value)}
                 </pre>
               </div>
             </div>
@@ -321,7 +349,7 @@ export function StateGraph() {
               <div>
                 args:{' '}
                 <pre className="whitespace-pre-wrap text-sm">
-                  {JSON.stringify(activeMutation.args, null, 2)}
+                  {formatDetails(activeMutation.args)}
                 </pre>
               </div>
             </div>

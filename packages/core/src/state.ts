@@ -72,7 +72,9 @@ function captureArgument(
   seen.set(value, '[Circular]')
   try {
     if (value instanceof Date) {
-      return new Date(Date.prototype.getTime.call(value))
+      const date = new Date(Date.prototype.getTime.call(value))
+      seen.set(value, date)
+      return date
     }
     const copy = Array.isArray(value) ? [] : {}
     for (const [key, descriptor] of Object.entries(
