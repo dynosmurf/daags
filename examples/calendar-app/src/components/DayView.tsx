@@ -4,12 +4,13 @@ import {
   setActiveEventId,
   setActiveDate,
   deleteEventMutation,
-  setEditingActiveEvent,
-  eventAPI
+  openEditor,
+  eventAPI,
+  isEventPending
 } from '../entities'
-import { useEntity, useMutation } from '@daags/hooks'
+import { useEntity, useEntityState, useMutation } from '@daags/hooks'
 import { Spinner } from './ui/Spinner'
-import { useCallback } from 'react'
+import { useState } from 'react'
 import { format } from 'date-fns'
 
 function TrashIcon() {
@@ -33,30 +34,23 @@ function TrashIcon() {
 export function DayView() {
   const activeDateVal = useEntity(activeDate)
   const setActiveDateFn = useMutation(setActiveDate)
-  const events = useEntity(activeDateEvents) || []
+  const result = useEntityState(activeDateEvents)
+  const events = result.status === 'idle' ? result.value ?? [] : []
   const setActiveEventIdFn = useMutation(setActiveEventId)
   const eventAPIVal = useEntity(eventAPI)
 
   const deleteEventFn = useMutation(deleteEventMutation)
-  const setEditingActiveEventFn = useMutation(setEditingActiveEvent)
+  const openEditorFn = useMutation(openEditor)
 
+  const [deleteError, setDeleteError] = useState(false)
   if (activeDateVal === null) {
     return null
   }
 
-  const isDeletePending = useCallback(
-    (id: string) => {
-      return Object.values(eventAPIVal?.deleteRequests || {})
-        .map((request) => {
-          return request.id === id && request.status === 'pending'
-        })
-        .some((e) => e)
-    },
-    [eventAPIVal]
-  )
-
   const activeDateObj = new Date(
-    `${activeDateVal.year}-${activeDateVal.month}-${activeDateVal.date}`
+    activeDateVal.year,
+    activeDateVal.month - 1,
+    activeDateVal.date
   )
   return (
     <>
@@ -89,34 +83,46 @@ export function DayView() {
       </div>
 
       <div className="py-4">
-        {events.length === 0 && <div>No events</div>}
+        {deleteError && (
+          <p role="alert">Could not delete the event. Please try again.</p>
+        )}
+        {result.status === 'pending' && <Spinner />}
+        {result.status === 'idle' && !events.length && <div>No events</div>}
         {events.map((event) => {
+          const pending = isEventPending(event, eventAPIVal)
           return (
             <div
               key={event.id}
               className="flex flex-row justify-between items-center py-1 px-2 pr-4 border-radius-1"
             >
-              <div
+              <button
+                type="button"
+                disabled={pending}
                 onClick={() => setActiveEventIdFn(event.id)}
-                className="hover:bg-blue-500 hover:text-white transition flex-1 px-2 py-1 mr-1 rounded-md overflow-hidden cursor-pointer"
+                className="text-left hover:bg-blue-500 hover:text-white transition flex-1 px-2 py-1 mr-1 rounded-md overflow-hidden cursor-pointer"
               >
                 <div className="font-bold">{event.title}</div>
                 <div className="font-thin">
                   {format(event.startTime, 'h:mm a')} -{' '}
                   {format(event.endTime, 'h:mm a')}
                 </div>
-              </div>
-              {!isDeletePending(event.id) && (
-                <div
-                  onClick={() => deleteEventFn(event.calendarId, event.id)}
-                  className="flex px-4 aspect-square self-stretch hover:bg-blue-500 hover:text-white transition rounded-md cursor-pointer"
+              </button>
+              {!pending && (
+                <button
+                  type="button"
+                  aria-label={`Delete ${event.title}`}
+                  onClick={() => {
+                    setDeleteError(false)
+                    deleteEventFn(event.calendarId, event.id).catch(() =>
+                      setDeleteError(true)
+                    )
+                  }}
+                  className="flex items-center px-4 aspect-square self-stretch hover:bg-blue-500 hover:text-white transition rounded-md cursor-pointer"
                 >
-                  <button>
-                    <TrashIcon />
-                  </button>
-                </div>
+                  <TrashIcon />
+                </button>
               )}
-              {isDeletePending(event.id) && (
+              {pending && (
                 <div>
                   <Spinner />
                 </div>
@@ -132,7 +138,7 @@ export function DayView() {
           type="button"
           className="text-white bg-blue-700 hover:bg-blue-500 focus:ring-4 focus:outline-none focus:ring-blue-300 font-medium rounded-lg text-sm px-5 py-2.5 text-center dark:bg-blue-600 dark:hover:bg-blue-700 dark:focus:ring-blue-800"
           onClick={() => {
-            setEditingActiveEventFn(true)
+            openEditorFn('create')
           }}
         >
           Add Event

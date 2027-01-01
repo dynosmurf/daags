@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react'
 import { Calendar } from './Calendar'
 import { DayView } from './DayView'
 import { EventEdit } from './EventEdit'
@@ -10,41 +11,66 @@ import {
   setCalendarId,
   activeEvent
 } from '../entities'
-import { useEntity, useMutation } from '@daags/hooks'
+import { useEntity, useEntityState, useMutation } from '@daags/hooks'
 import { Spinner } from './ui/Spinner'
 
 function App() {
   const activeDateVal = useEntity(activeDate)
-  const activeEventVal = useEntity(activeEvent)
-  const editingActiveEventVal = useEntity(editingActiveEvent)
-  const calendarsVal = useEntity(calendars)
+  const selected = useEntityState(activeEvent)
+  const activeEventVal = selected.status === 'idle' ? selected.value : null
+  const editor = useEntity(editingActiveEvent)
+  const { value: calendarsVal, status } = useEntityState(calendars)
   const activeCalendarVal = useEntity(activeCalendar)
   const setActiveCalendar = useMutation(setCalendarId)
 
+  const pane = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (pane.current) {
+      pane.current.scrollTop = 0
+      if (window.innerWidth < 1024) {
+        pane.current.scrollIntoView({ block: 'start' })
+      }
+    }
+  }, [activeDateVal, activeEventVal, editor])
+
+  if (status === 'error') {
+    return (
+      <div role="alert" className="p-4">
+        Could not load calendars.{' '}
+        <button className="underline" onClick={() => calendars.refresh()}>
+          Retry
+        </button>
+      </div>
+    )
+  }
+
   const isLoaded = calendarsVal !== null
 
-  const isAsideActive = activeEventVal || activeDateVal !== null
+  const isAsideActive = editor || activeEventVal || activeDateVal !== null
 
   return (
-    <div className="relative bg-[#fff] h-screen overflow-y-auto">
+    <div
+      ref={pane}
+      className="relative bg-white lg:h-screen lg:overflow-y-auto"
+    >
       {!isLoaded && <Spinner />}
       {isLoaded && !activeCalendarVal && (
         <div className="flex items-center justify-center min-h-screen">
-          <div className="w-1/4 px-4">
+          <div className="w-full max-w-sm px-4">
             <h3 className="py-2 px-4 text-lg font-bold">Calendars</h3>
             <div className="rounded-md border shadow-sm bg-gray-200 grid gap-[1px] overflow-hidden">
               {calendarsVal.map((cal) => {
                 return (
-                  <div
-                    key={cal.name}
-                    className="px-4 py-2 bg-white cursor-pointer hover:bg-blue-500 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
+                  <button
+                    type="button"
+                    key={cal.id}
+                    className="text-left px-4 py-2 bg-white cursor-pointer hover:bg-blue-500 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
                     onClick={() => {
                       setActiveCalendar(cal.id)
                     }}
                   >
-                    <div>{cal.name}</div>
-                    <div className="text-sm font-thin">{cal.desc}</div>
-                  </div>
+                    {cal.name}
+                  </button>
                 )
               })}
             </div>
@@ -53,25 +79,23 @@ function App() {
       )}
 
       {isLoaded && activeCalendarVal && (
-        <div className="flex flex-row h">
-          <div className={'relative flex-1'}>
+        <div className="flex flex-wrap-reverse items-end">
+          <div className="relative min-w-0 flex-[2_0_min(100%,480px)]">
             <Calendar />
           </div>
 
           <aside
-            className={`${
-              isAsideActive ? 'w-[400px] ease-out' : 'w-0 ease-in'
-            }`}
+            className={
+              isAsideActive ? 'flex-[1_0_min(100%,300px)] min-w-0' : 'hidden'
+            }
           >
-            {activeDateVal &&
-              !activeEventVal &&
-              !editingActiveEventVal && <DayView />}
-
-            {!editingActiveEventVal && activeEventVal && (
-              <EventView />
+            {activeDateVal && !activeEventVal && !editor && (
+              <DayView key={JSON.stringify(activeDateVal)} />
             )}
 
-            {editingActiveEventVal && <EventEdit />}
+            {!editor && activeEventVal && <EventView />}
+
+            {editor && <EventEdit key={editor.session} editor={editor} />}
           </aside>
         </div>
       )}

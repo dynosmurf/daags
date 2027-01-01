@@ -2,23 +2,28 @@
   "name": "@daags/core",
   "version": "0.1.0",
   "type": "module",
-  "main": "./dist/daags-core.cjs.js",
+  "main": "./dist/daags-core.cjs",
   "module": "./dist/daags-core.es.js",
   "types": "./dist/index.d.ts",
   "exports": {
-    "import": "./dist/daags-core.es.js",
-    "require": "./dist/daags-core.cjs.js",
+    "node": {
+      "types": "./dist/index.d.cts",
+      "default": "./dist/daags-core.cjs"
+    },
     "types": "./dist/index.d.ts",
-    "development": "./src/index.ts"
+    "default": "./dist/daags-core.es.js"
   },
   "scripts": {
     "build": "vite build"
   },
   "dependencies": {
-    "lodash.clonedeep": "^4.5.0"
+    "lodash": "^4.17.21"
   },
   "devDependencies": {
-    "@types/lodash.clonedeep": "^4.5.9",
+    "@types/lodash": "^4.17.15",
     "vite": "^4.5.0"
-  }
+  },
+  "files": [
+    "dist"
+  ]
 }

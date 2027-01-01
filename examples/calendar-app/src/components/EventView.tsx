@@ -2,24 +2,27 @@ import { useCallback } from 'react'
 import {
   activeEvent,
   setActiveEventId,
-  setEditingActiveEvent
+  openEditor,
+  eventAPI,
+  isEventPending
 } from '../entities'
 import { useEntity, useMutation } from '@daags/hooks'
 import { format } from 'date-fns'
 
 export function EventView() {
   const event = useEntity(activeEvent)
+  const requests = useEntity(eventAPI)
 
   const setActiveEventIdFn = useMutation(setActiveEventId)
-  const setEditingActiveEventFn = useMutation(setEditingActiveEvent)
+  const openEditorFn = useMutation(openEditor)
 
   const handleUnfocus = useCallback(() => {
     setActiveEventIdFn(null)
-  }, [setActiveEventId])
+  }, [setActiveEventIdFn])
 
   const handleEdit = useCallback(() => {
-    setEditingActiveEventFn(true)
-  }, [setEditingActiveEvent])
+    openEditorFn('edit')
+  }, [openEditorFn])
 
   if (event === null) {
     return null
@@ -83,7 +86,8 @@ export function EventView() {
         <button
           data-modal-hide="default-modal"
           type="button"
-          className="text-white bg-blue-700 hover:bg-blue-500 focus:ring-4 focus:outline-none focus:ring-blue-300 font-medium rounded-lg text-sm px-5 py-2.5 text-center dark:bg-blue-600 dark:hover:bg-blue-700 dark:focus:ring-blue-800"
+          disabled={isEventPending(event, requests)}
+          className="disabled:opacity-50 text-white bg-blue-700 hover:bg-blue-500 focus:ring-4 focus:outline-none focus:ring-blue-300 font-medium rounded-lg text-sm px-5 py-2.5 text-center dark:bg-blue-600 dark:hover:bg-blue-700 dark:focus:ring-blue-800"
           onClick={handleEdit}
         >
           Edit Event

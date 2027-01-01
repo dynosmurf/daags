@@ -1,64 +1,52 @@
-import { useState, useCallback } from 'react'
+import { useState } from 'react'
 import { getTime, setTime } from '../dates'
 import {
-  IEvent,
-  activeEvent,
-  setEditingActiveEvent,
+  type EventEditor,
+  closeEditor,
   createEventMutation,
   updateEventMutation,
-  setActiveEventId,
-  getDefaultEvent,
   eventAPI,
-  activeCalendar
+  isEventPending
 } from '../entities'
 import { useEntity, useMutation } from '@daags/hooks'
 import { Spinner } from './ui/Spinner'
 
-export function EventEdit() {
-  const event = useEntity(activeEvent)
-  const activeEventVal = useEntity(activeEvent)
-  const isNew = activeEventVal === null
-  const setEditingActiveEventFn = useMutation(setEditingActiveEvent)
-  const activeCalendarVal = useEntity(activeCalendar)
+export function EventEdit({ editor }: { editor: EventEditor }) {
+  const isNew = editor.mode === 'create'
+  const close = useMutation(closeEditor)
   const createEvent = useMutation(createEventMutation)
   const updateEvent = useMutation(updateEventMutation)
-  const setActiveEventIdFn = useMutation(setActiveEventId)
-  const eventAPIVal = useEntity(eventAPI)
+  const requests = useEntity(eventAPI)
+  const creates = Object.values(requests?.createRequests ?? {})
+  const isRequestPending = isNew
+    ? creates.some(({ id }) => id === String(editor.session))
+    : isEventPending(editor.event, requests)
 
-  const isRequestPending =
-    Object.values(eventAPIVal?.updateRequests || {})
-      .map((request) => {
-        return event && request.id === event.id && request.status === 'pending'
-      })
-      .some((e) => e) ||
-    Object.values(eventAPIVal?.createRequests || {})
-      .map((request) => {
-        return request.status === 'pending'
-      })
-      .some((e) => e)
-
-  const handleUnfocus = useCallback(() => {
-    setEditingActiveEventFn(false)
-  }, [setEditingActiveEvent])
-
-  const [localEvent, setLocalEvent] = useState<IEvent>(
-    event ?? getDefaultEvent()
-  )
-
-  const handleSave = useCallback(() => {
-    if (isNew) {
-      localEvent.calendarId = activeCalendarVal.id
-      createEvent(localEvent).then((newEvent) => {
-        setActiveEventIdFn(null)
-        setLocalEvent(newEvent)
-        setEditingActiveEventFn(false)
-      })
-    } else {
-      updateEvent(localEvent).then(() => {
-        setEditingActiveEventFn(false)
-      })
+  const [localEvent, setLocalEvent] = useState(editor.event)
+  const [error, setError] = useState<string | null>(null)
+  const handleSave = async () => {
+    if (isRequestPending) {
+      return
     }
-  }, [isNew, localEvent])
+    if (
+      !localEvent.title.trim() ||
+      localEvent.endTime <= localEvent.startTime
+    ) {
+      setError('Enter a title and an end time after the start time.')
+      return
+    }
+    setError(null)
+    try {
+      if (isNew) {
+        await createEvent(localEvent, editor.session)
+      } else {
+        await updateEvent(localEvent)
+      }
+      close(editor.session)
+    } catch {
+      setError('Could not save the event. Please try again.')
+    }
+  }
 
   return (
     <>
@@ -77,7 +65,7 @@ export function EventEdit() {
           type="button"
           className="text-gray-400 bg-transparent hover:bg-gray-200 hover:text-gray-900 rounded-lg text-sm w-8 h-8 ml-auto inline-flex justify-center items-center dark:hover:bg-gray-600 dark:hover:text-white"
           data-modal-hide="default-modal"
-          onClick={handleUnfocus}
+          onClick={() => close(editor.session)}
         >
           <svg
             className="w-3 h-3"
@@ -97,7 +85,10 @@ export function EventEdit() {
         </button>
       </div>
       <div>
-        <div className="flex flex-col justify-between p-4">
+        <fieldset
+          disabled={isRequestPending}
+          className="flex flex-col justify-between p-4"
+        >
           <div className="pb-2">
             <label className="font-thin text-sm">Title</label>
             <input
@@ -112,30 +103,36 @@ export function EventEdit() {
           </div>
 
           <div className="py-2">
-            <label className="font-thin text-sm">Start Time</label>
+            <label htmlFor="start-time" className="font-thin text-sm">
+              Start Time
+            </label>
             <div>
               <input
+                id="start-time"
                 type="time"
                 value={getTime(localEvent.startTime)}
                 onChange={(e) =>
                   setLocalEvent({
                     ...localEvent,
-                    startTime: setTime(localEvent.date, e.target.value)
+                    startTime: setTime(localEvent.startTime, e.target.value)
                   })
                 }
               />
             </div>
           </div>
           <div className="py-2">
-            <label className="font-thin text-sm">End Time</label>
+            <label htmlFor="end-time" className="font-thin text-sm">
+              End Time
+            </label>
             <div>
               <input
+                id="end-time"
                 type="time"
                 value={getTime(localEvent.endTime)}
                 onChange={(e) =>
                   setLocalEvent({
                     ...localEvent,
-                    endTime: setTime(localEvent.date, e.target.value)
+                    endTime: setTime(localEvent.endTime, e.target.value)
                   })
                 }
               />
@@ -152,9 +149,11 @@ export function EventEdit() {
               }
             />
           </div>
-        </div>
+        </fieldset>
         <div className="flex justify-end p-4 border-t rounded-b dark:border-gray-600">
+          {error && <p role="alert">{error}</p>}
           <button
+            disabled={isRequestPending}
             className="rounded-md bg-indigo-600 px-3.5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-indigo-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
             onClick={handleSave}
           >

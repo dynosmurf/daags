@@ -1,34 +1,50 @@
-import { useState, useEffect } from 'react'
-import { Entity, Mutation } from '@daags/core'
+import { useSyncExternalStore, useCallback, useMemo, useRef } from 'react'
+import type { Entity, Mutation } from '@daags/core'
 
-export function useEntity<T>(entity: Entity<T, any>) {
-  const [value, setValue] = useState(entity.getState())
-  const caller =
-    new Error().stack?.split('\n')[2].trim().split(' ')[1] || 'Unknown'
+export function useSubscription<T>(entity: Entity<T, string>) {
+  // Best-effort inspector label, captured once per hook instead of on each render.
+  const caller = useRef<string>()
+  if (caller.current === undefined) {
+    const stack = new Error().stack
+    const frames = typeof stack === 'string' ? stack.split('\n', 4) : []
+    const frame = frames[frames[0]?.startsWith('Error') ? 3 : 2]
+    caller.current =
+      frame?.trim().match(/^(?:at )?([\w$.]+)(?:\s|@)/)?.[1] ?? ''
+  }
+  return useCallback(
+    (notify: () => void) => {
+      const release = () => {
+        entity.cancelOnChange(notify)
+        entity.unmount()
+      }
+      entity.onChange(notify, caller.current)
+      try {
+        entity.mount()
+        return release
+      } catch (error) {
+        // React never receives a cleanup function when setup fails.
+        release()
+        throw error
+      }
+    },
+    [entity]
+  )
+}
 
-  useEffect(() => {
-    setValue(entity.getState())
+export function useEntity<T>(entity: Entity<T, string>) {
+  const read = () => entity.getState()
+  return useSyncExternalStore(useSubscription(entity), read, read)
+}
 
-    const changeHandler = () => {
-      setValue(entity.getState())
-    }
-    entity.onChange(changeHandler, caller)
-
-    entity.mount()
-
-    return () => {
-      entity.cancelOnChange(changeHandler)
-      entity.unmount()
-    }
-  }, [])
-
-  return value
+export function useEntityState<T>(entity: Entity<T, string>) {
+  const read = () => entity.getSnapshot()
+  return useSyncExternalStore(useSubscription(entity), read, read)
 }
 
 export function useMutation<
-  T extends readonly [...Entity<any, any>[]],
-  P extends any[],
+  T extends readonly Entity<unknown, string>[],
+  P extends unknown[],
   M
 >(mutation: Mutation<T, P, M, string>) {
-  return mutation.getFn()
+  return useMemo(() => mutation.getFn(), [mutation])
 }

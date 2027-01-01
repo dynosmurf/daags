@@ -1,6 +1,6 @@
 import { resolve } from 'node:path'
 import { defineConfig } from 'vite'
-import dts from 'vite-plugin-dts'
+import { declarations } from '../declarations'
 import tsconfigPaths from 'vite-tsconfig-paths'
 
 export default defineConfig({
@@ -9,18 +9,20 @@ export default defineConfig({
     lib: {
       entry: resolve(__dirname, 'src/index.ts'),
       name: 'daags-hooks',
-      fileName: (format) => `daags-hooks.${format}.js`,
+      fileName: (format) =>
+        format === 'cjs' ? 'daags-hooks.cjs' : `daags-hooks.${format}.js`,
       formats: ['es', 'cjs', 'umd']
     },
     rollupOptions: {
-      external: ['react', 'react-dom'], // Mark dependencies as external
+      external: ['react', 'react-dom', '@daags/core'], // Mark dependencies as external
       output: {
         globals: {
           react: 'React',
+          '@daags/core': 'daags-core',
           'react-dom': 'ReactDOM'
         }
       }
     }
   },
-  plugins: [dts({ insertTypesEntry: true }), tsconfigPaths()]
+  plugins: [declarations(), tsconfigPaths()]
 })

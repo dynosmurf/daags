@@ -8,9 +8,13 @@ module.exports = {
     'eslint:recommended', // Basic ESLint rules
     'plugin:@typescript-eslint/recommended', // Recommended TypeScript rules
     'plugin:import/recommended', // Import plugin for module resolution
+    'plugin:react-hooks/recommended',
     'plugin:import/typescript' // Import plugin for TypeScript support
   ],
   plugins: ['@typescript-eslint', 'import'], // Enable necessary plugins
+  settings: {
+    'import/resolver': { typescript: { project: './tsconfig.json' } }
+  },
   env: {
     browser: true, // Enable browser globals (window, document)
     node: true, // Enable Node.js globals (process, module)
@@ -29,7 +33,7 @@ module.exports = {
     // semi: ['error', 'always'], // Enforce semicolons
     quotes: ['error', 'single'], // Enforce single quotes for strings
     'no-console': 'warn', // Warn about console.log
-    'no-unused-vars': 'warn', // Warn about unused variables
+    'no-unused-vars': 'off', // The TypeScript rule understands type declarations.
     eqeqeq: ['error', 'always'], // Enforce strict equality
     curly: 'error', // Enforce curly braces for blocks
 

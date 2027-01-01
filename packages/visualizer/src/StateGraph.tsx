@@ -1,9 +1,9 @@
-import { Entity, History } from '@daags/core'
+import { History, type NodeSnapshot } from '@daags/core'
 
 // eslint-disable-next-line import/namespace
 import * as d3 from 'd3'
 import * as d3dag from 'd3-dag'
-import { useEffect, useMemo, useState } from 'react'
+import { useSyncExternalStore, useMemo, useState } from 'react'
 
 /**
  * get transform for arrow rendering
@@ -22,36 +22,10 @@ function arrowTransform({
   return `translate(${x2}, ${y2}) rotate(${angle})`
 }
 
-function getData(entities: { [key: string]: Entity<any, any> }) {
-  const entityList = Object.values(entities)
-  const entityKeys = Object.keys(entities)
-  const entityToId = new Map()
-  const idToEntity = new Map()
-
-  for (let i = 0; i < entityList.length; i++) {
-    const entity = entityList[i]
-    const key = entityKeys[i]
-    entityToId.set(entity, key)
-    idToEntity.set(key, entity)
-  }
-
-  const data = []
-  for (let i = 0; i < entityList.length; i++) {
-    const entity = entityList[i]
-    const key = entityKeys[i]
-    const parents = entity.getParents()
-    const parentIds = parents.map((parent: any) => entityToId.get(parent))
-
-    data.push({
-      id: key,
-      entity: entity,
-      parentIds: parentIds
-    })
-  }
-  return data
-}
-
-function getGraph(data: any, config: any) {
+function getGraph(
+  data: { id: string; parentIds: string[] }[],
+  nodeRadius: number
+) {
   // create our builder and turn the raw data into a graph
   const builder = d3dag.graphStratify()
   const graph = builder(data)
@@ -59,7 +33,6 @@ function getGraph(data: any, config: any) {
   // Compute Layout
 
   // set the layout functions
-  const { nodeRadius } = config
   const nodeSize = [nodeRadius * 2, nodeRadius * 2] as const
   // this truncates the edges so we can render arrows nicely
   const shape = d3dag.tweakShape(nodeSize, d3dag.shapeEllipse)
@@ -69,7 +42,6 @@ function getGraph(data: any, config: any) {
   const layout = d3dag
     .sugiyama()
     .layering(d3dag.layeringLongestPath())
-    .decross(d3dag.decrossOpt())
     .coord(d3dag.coordGreedy())
     //.coord(d3dag.coordQuad())
     .nodeSize(nodeSize)
@@ -82,10 +54,45 @@ function getGraph(data: any, config: any) {
   return { graph, width, height }
 }
 
+// Inspecting a value should never take down the component being inspected.
+function formatDetails(value: unknown) {
+  try {
+    if (value instanceof Error) {
+      return String(value)
+    }
+    const seen = new WeakSet<object>()
+    return JSON.stringify(
+      value,
+      (_, part) => {
+        if (typeof part === 'bigint') {
+          return String(part)
+        }
+        if (part && typeof part === 'object') {
+          if (seen.has(part)) {
+            return '[Repeated reference]'
+          }
+          seen.add(part)
+        }
+        return part
+      },
+      2
+    )
+  } catch {
+    return '[Unavailable]'
+  }
+}
+
 export function StateGraph() {
-  const entities = Entity.registered
-  const history = History.events
-  const [historyLength, setHistoryLength] = useState<number>(history.length)
+  useSyncExternalStore(
+    History.subscribe,
+    History.getRevision,
+    History.getRevision
+  )
+  const history = History.events.filter((event) => event.hasSnapshot)
+  const [selectedId, selectEvent] = useState<number | null>(null)
+  const selected = history.find((event) => event.id === selectedId)
+  const activeMutation = selected?.type === 'mutation' ? selected : null
+  const state = selected?.snapshot ?? History.capture()
 
   const [activeNode, setActiveNode] = useState<string | null>(null)
 
@@ -94,107 +101,33 @@ export function StateGraph() {
   const arrowLen = Math.sqrt((4 * arrowSize) / Math.sqrt(3))
   const arrow = d3.symbol().type(d3.symbolTriangle).size(arrowSize)
 
-  const [currentEventIdx, setCurrentEventIdx] = useState<number>(-1)
-
-  let currentEntityState = entities
-  if (historyLength > 0) {
-    currentEntityState =
-      currentEventIdx >= 0
-        ? history[currentEventIdx].snapshot
-        : history[history.length - 1].snapshot
-  }
   const activeEntity =
-    activeNode && currentEntityState && currentEntityState[activeNode]
-
-  const activeMutation =
-    history[currentEventIdx] &&
-    history[currentEventIdx].type === 'mutation' &&
-    history[currentEventIdx]
-
-  const handleSetIdx = (newIdx: number) => {
-    setCurrentEventIdx(newIdx)
-    /*
-    if (
-      newIdx >= 0 &&
-      ['change', 'mount', 'unmount'].includes(history[newIdx].type)
-    ) {
-      setActiveNode((history[newIdx] as any).entity.key)
-    }
-    */
-  }
-
-  useEffect(() => {
-    // for each entity add onChange listener to increment v
-    const entityList = Object.values(entities)
-    const onMountHandlers: any[] = []
-
-    const handleUpdate = () => {
-      if (history.length > 0) {
-        setHistoryLength(history.length)
-      }
-    }
-    History.eventEmitter.addEventListener('event', handleUpdate)
-
-    for (const entity of entityList) {
-      const handleMount = () => {
-        handleUpdate()
-      }
-      entity.onMountChange(handleMount)
-      onMountHandlers.push(handleMount)
-    }
-    return () => {
-      for (let i = 0; i < entityList.length; i++) {
-        const entity = entityList[i]
-        entity.cancelOnMount(onMountHandlers[i])
-      }
-      History.eventEmitter.removeEventListener('event', handleUpdate)
-    }
-  }, [])
-
-  const { graph, width, height } = useMemo(() => {
-    const data = getData(currentEntityState)
-    return getGraph(data, {
-      nodeRadius: 40
-    })
-  }, [currentEntityState])
+    activeNode !== null && Object.hasOwn(state, activeNode)
+      ? state[activeNode]
+      : null
+  // State changes should not invoke the graph layout solver again.
+  const topology = JSON.stringify(
+    Object.values(state).map(({ key, parents }) => ({
+      id: key,
+      parentIds: parents
+    }))
+  )
+  const { graph, width, height } = useMemo(
+    () => getGraph(JSON.parse(topology), 40),
+    [topology]
+  )
 
   const nodes = [...graph.nodes()]
   const links = [...graph.links()]
 
-  const getEdgeStroke = (
-    source: Entity<any, any>,
-    target: Entity<any, any>
-  ) => {
-    if (!target.isMounted()) {
+  const stroke = (node: NodeSnapshot) => {
+    if (!node.mounts) {
       return '#CCCCCC'
     }
-    if (source.pendingParentCount > 0 || source.pendingPromise !== null) {
-      return 'url(#pending)'
+    if (node.status === 'error') {
+      return '#dc2626'
     }
-
-    return '#000000'
-  }
-
-  const getNodeStroke = (entity: Entity<any, any>) => {
-    if (!entity.isMounted()) {
-      return '#CCCCCC'
-    }
-    if (entity.pendingParentCount > 0 || entity.pendingPromise !== null) {
-      return 'url(#pending)'
-    }
-
-    return '#000000'
-  }
-
-  const getStrokeWidth = (entity: Entity<any, any>) => {
-    if (entity.getDirectMounts() > 0) {
-      return 4
-    }
-    return 2
-  }
-
-  if (historyLength === 0) {
-    return <></>
+    return node.status === 'pending' ? 'url(#pending)' : '#000000'
   }
 
   return (
@@ -241,27 +174,35 @@ export function StateGraph() {
           <g transform="translate(2, 2)">
             <defs id="defs" />
             <g id="links">
-              {links.map((link: any) => {
+              {links.map((link) => {
                 return (
                   <path
-                    key={link.source.data.id + link.target.data.id}
+                    key={JSON.stringify([
+                      link.source.data.id,
+                      link.target.data.id
+                    ])}
                     d={line(link.points) as string}
                     fill="none"
                     strokeWidth="2"
-                    stroke={getEdgeStroke(
-                      link.source.data.entity,
-                      link.target.data.entity
-                    )}
+                    stroke={
+                      state[link.target.data.id].mounts
+                        ? stroke(state[link.source.data.id])
+                        : '#CCCCCC'
+                    }
                   />
                 )
               })}
             </g>
 
             <g id="nodes">
-              {nodes.map((node: any) => {
+              {nodes.map((node) => {
+                const label = node.data.id
+                const lines =
+                  label.length > 11 ? label.split(/(?=[A-Z][a-z])/) : [label]
                 return (
                   <g
                     key={node.data.id}
+                    className="cursor-pointer"
                     transform={`translate(${node.x}, ${node.y})`}
                     onClick={() => {
                       setActiveNode(node.data.id)
@@ -269,24 +210,31 @@ export function StateGraph() {
                   >
                     <circle
                       r="40"
-                      stroke={getNodeStroke(node.data.entity)}
-                      strokeWidth={getStrokeWidth(node.data.entity)}
+                      stroke={stroke(state[node.data.id])}
+                      strokeWidth={state[node.data.id].directMounts ? 4 : 2}
                       fill={
-                        activeEntity &&
-                        activeEntity.key === node.data.entity.key
+                        activeEntity && activeEntity.key === node.data.id
                           ? '#e5e7eb'
                           : '#ffffff'
                       }
                     />
                     <text
                       fontWeight="bold"
-                      fontSize="10px"
+                      fontSize="12px"
                       fontFamily="sans-serif"
                       textAnchor="middle"
                       alignmentBaseline="middle"
                       fill="black"
                     >
-                      {node.data.id}
+                      {lines.map((word, i) => (
+                        <tspan
+                          key={i}
+                          x="0"
+                          y={(i - (lines.length - 1) / 2) * 14}
+                        >
+                          {word}
+                        </tspan>
+                      ))}
                     </text>
                   </g>
                 )
@@ -294,13 +242,16 @@ export function StateGraph() {
             </g>
 
             <g id="arrows">
-              {links.map((link: any) => {
+              {links.map((link) => {
                 return (
                   <path
-                    key={link.source.data.id + link.target.data.id}
+                    key={JSON.stringify([
+                      link.source.data.id,
+                      link.target.data.id
+                    ])}
                     d={arrow() as string}
                     fill={
-                      link.target.data.entity.isMounted()
+                      state[link.target.data.id].mounts > 0
                         ? '#000000'
                         : '#CCCCCC'
                     }
@@ -315,39 +266,49 @@ export function StateGraph() {
           </g>
         </svg>
       </div>
-      <div className="flex flex-1 h-2/3">
+      <div className="flex flex-1 h-2/3 [overflow-wrap:anywhere]">
         <div className="w-1/3 flex flex-col border-r border-gray-300">
           <div className="sticky top-0 border-b p-2 flex items-baseline justify-between">
             <h3>State Events</h3>
-            <a
+            <button
+              type="button"
               className={
                 'text-underline text-sm cursor-pointer' +
-                (currentEventIdx === -1 ? ' text-blue-500' : ' text-grey-500')
+                (!selected ? ' text-blue-500' : ' text-grey-500')
               }
-              onClick={() => handleSetIdx(-1)}
+              onClick={() => selectEvent(null)}
             >
               follow latest
-            </a>
+            </button>
           </div>
           <div className="flex-1 overflow-y-auto">
             {history
-              .map((s: any, i) => {
+              .map((s, i) => {
                 return (
-                  <div
-                    className={`px-2 animate-flash bg-gray-100 cursor-pointer hover:text-indigo-500 hover:bg-indigo-100 ${
-                      currentEventIdx === i ||
-                      (currentEventIdx === -1 && i === history.length - 1)
+                  <button
+                    type="button"
+                    className={`block w-full break-words text-left px-2 animate-flash bg-gray-100 cursor-pointer hover:text-indigo-500 hover:bg-indigo-100 ${
+                      selected?.id === s.id ||
+                      (!selected && i === history.length - 1)
                         ? 'text-pink-600 bg-pink-200'
                         : ''
-                    } ${i > 0 && history[i].tick !== history[i-1].tick ? ' border-b border-pink-300': ''}`}
-                    key={`1${i}-${s['timestamp']}-${s['type']}`}
-                    onClick={() => handleSetIdx(i)}
+                    } ${
+                      i > 0 && history[i].tick !== history[i - 1].tick
+                        ? ' border-b border-pink-300'
+                        : ''
+                    }`}
+                    key={s.id}
+                    onClick={() => selectEvent(s.id)}
                   >
-                    <a>{s['type'] === 'mutation' || s['async'] ? '' : '\u00A0\u00A0\u00A0\u00A0'}
-                      {s['async'] ? 'async' : s['type']} {s['entity'] && s['entity'].key}
-                      {s['mutation'] && s['mutation'].key}{' '}
-                    </a>
-                  </div>
+                    <span>
+                      {s.type === 'mutation'
+                        ? 'mutation ' + s.mutation.key
+                        : (s.async ? 'async ' : '') +
+                          s.type +
+                          ' ' +
+                          s.entity.key}
+                    </span>
+                  </button>
                 )
               })
               .reverse()}
@@ -361,19 +322,20 @@ export function StateGraph() {
             <div className="overflow-y-auto px-2 py-1">
               <p>node: {activeEntity.key}</p>
               <p>
-                directMounts: {activeEntity.getDirectMounts()}
-                {activeEntity.listenerCallers.length > 0 && ` (${activeEntity.listenerCallers.join(', ')})`}
+                directMounts: {activeEntity.directMounts}
+                {activeEntity.listenerCallers.length > 0 &&
+                  ` (${activeEntity.listenerCallers.join(', ')})`}
               </p>
-              <p>totalMounts: {activeEntity.getTotalMounts()}</p>
-              <p>
-                selfStatus:{' '}
-                {activeEntity.pendingPromise !== null ? 'pending' : 'idle'}
-              </p>
+              <p>totalMounts: {activeEntity.mounts}</p>
+              <p>selfStatus: {activeEntity.status}</p>
+              {activeEntity.status === 'error' && (
+                <p>{formatDetails(activeEntity.error)}</p>
+              )}
               <p>pendingParents: {activeEntity.pendingParentCount} </p>
               <div>
                 value:{' '}
                 <pre className="whitespace-pre-wrap text-sm">
-                  {JSON.stringify(activeEntity.getState(), null, 2)}
+                  {formatDetails(activeEntity.value)}
                 </pre>
               </div>
             </div>
@@ -386,11 +348,11 @@ export function StateGraph() {
             </div>
             <div className="overflow-y-auto px-2 py-1">
               <p>mutation: {activeMutation.mutation.key}</p>
-              <p>deps: {Object.keys(activeMutation.mutation.deps)}</p>
+              <p>deps: {activeMutation.mutation.deps.join(', ')}</p>
               <div>
                 args:{' '}
                 <pre className="whitespace-pre-wrap text-sm">
-                  {JSON.stringify(activeMutation.args, null, 2)}
+                  {formatDetails(activeMutation.args)}
                 </pre>
               </div>
             </div>

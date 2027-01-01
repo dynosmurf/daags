@@ -1,11 +1,12 @@
-import { format, previousSunday, addDays } from 'date-fns'
+import { format, startOfWeek, addDays } from 'date-fns'
 
 export function setTime(date: Date, time: string) {
+  if (!time) {
+    return date
+  }
   const [hours, minutes] = time.split(':')
   date = new Date(date)
-  date.setHours(parseInt(hours))
-  date.setMinutes(parseInt(minutes))
-  date.setSeconds(0)
+  date.setHours(Number(hours), Number(minutes), 0, 0)
   return date
 }
 
@@ -15,7 +16,7 @@ export function getTime(date: Date) {
 
 export const getCurrentMonth = () => {
   const d = new Date()
-  return new CalMonth(parseInt(format(d, 'u')), parseInt(format(d, 'M')))
+  return new CalMonth(d.getFullYear(), d.getMonth() + 1)
 }
 export const monthNames = [
   'January',
@@ -75,7 +76,7 @@ export class CalMonth implements ICalMonth {
   }
 
   public getFirstDay() {
-    return new CalDate(this.year, this.month - 1, 1)
+    return new CalDate(this.year, this.month, 1)
   }
 
   public getNext() {
@@ -100,9 +101,7 @@ export function getDaysInMonth(month: ICalMonth) {
 
   // date of sunday of first week of month, may be in previous month
   const date = new Date(month.year, month.month - 1, 1)
-  const firstDay = previousSunday(
-    new Date(date.getFullYear(), date.getMonth(), 1)
-  )
+  const firstDay = startOfWeek(date, { weekStartsOn: 0 })
 
   let currentDay = firstDay
   let j = 0
@@ -120,4 +119,25 @@ export function getDaysInMonth(month: ICalMonth) {
     calendarDays.push(currentWeek)
   }
   return calendarDays
+}
+
+export function parseMonth(value: string | null) {
+  const parts = value?.match(/^([1-9]\d{3})-(\d{1,2})$/)
+  if (!parts || +parts[2] < 1 || +parts[2] > 12) {
+    return null
+  }
+  return new CalMonth(+parts[1], +parts[2])
+}
+
+export function parseDay(value: string | null): ICalDate | null {
+  const parts = value?.match(/^(.+)-(\d{1,2})$/)
+  const month = parts && parseMonth(parts[1])
+  if (!month || !parts) {
+    return null
+  }
+  const date = Number(parts[2])
+  if (date < 1 || date > new Date(month.year, month.month, 0).getDate()) {
+    return null
+  }
+  return { year: month.year, month: month.month, date }
 }
