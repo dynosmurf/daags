@@ -1,5 +1,6 @@
 import { IDBFactory } from 'fake-indexeddb'
 import { webcrypto } from 'node:crypto'
+import { History } from '@daags/core'
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { load, edit } from '../src/store'
 import { newChat, unread } from '../src/model'
@@ -72,6 +73,7 @@ it('renders the active profile’s inbox and rejects a link outside its membersh
 })
 
 it('keeps a pending send with its author and chat after switching both', async () => {
+  History.clear()
   const task = send({ text: '  Meet at eight  ' })
   expect(timeline.getState()!.at(-1)).toMatchObject({
     text: 'Meet at eight',
@@ -90,6 +92,17 @@ it('keeps a pending send with its author and chat after switching both', async (
   ).toMatchObject({ text: 'Meet at eight', author: 'alex' })
   expect(activeChat.getState()!.id).toBe('nina')
   expect(viewer.getState()).toBe('nina')
+  // The delivery belongs to the original send, even after profile/navigation mutations.
+  const { cause } = History.events[0]
+  expect(cause.key).toBe('sendMessage')
+  const chain = History.events.filter((event) => event.cause.id === cause.id)
+  expect(chain).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ entity: { key: 'outbox' }, derived: false }),
+      expect.objectContaining({ entity: { key: 'timeline' }, derived: true }),
+      expect.objectContaining({ entity: { key: 'workspace' }, derived: false })
+    ])
+  )
 })
 
 it('ignores blank sends and retries a failed message exactly once', async () => {

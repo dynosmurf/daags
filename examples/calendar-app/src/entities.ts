@@ -1,4 +1,4 @@
-import { Entity, Mutation } from '@daags/core'
+import { Entity, History, Mutation } from '@daags/core'
 import {
   ICalDate,
   ICalMonth,
@@ -167,19 +167,23 @@ async function writeEvent(
   { id, calendarId }: Target
 ) {
   const token = ++nextRequest
+  const reportRequests = History.bindCause(() => eventAPI.handleParentChange())
+  const refreshEvents = History.bindCause(() =>
+    eventRevision.handleParentChange()
+  )
   requests[token] = { status: 'pending', id, calendarId }
-  eventAPI.handleParentChange()
+  reportRequests()
   try {
     const response = await fetch(url, options)
     if (!response.ok) {
       throw new Error('Write failed (' + response.status + ')')
     }
     revision++
-    eventRevision.handleParentChange()
+    refreshEvents()
     return response
   } finally {
     delete requests[token]
-    eventAPI.handleParentChange()
+    reportRequests()
   }
 }
 

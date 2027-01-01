@@ -1,4 +1,4 @@
-import { Entity, Mutation } from '@daags/core'
+import { Entity, History, Mutation } from '@daags/core'
 import {
   lastActivity,
   newChat,
@@ -152,8 +152,9 @@ function publish(data: Workspace) {
 }
 
 async function save(change: (data: Workspace) => void) {
+  const publishChange = History.bindCause(publish)
   const data = await edit(change)
-  publish(data)
+  publishChange(data)
   channel?.postMessage('changed')
 }
 
@@ -230,16 +231,18 @@ const wait = (ms: number) =>
 
 // Only answer the latest message in a burst. An intervening human reply wins.
 async function simulateReply(chatId: string, sent: Message) {
+  const saveReply = History.bindCause(save)
+  const updateTyping = History.bindCause(() => typing.refresh())
   const chat = getChat(current!, chatId, sent.author)
   const sender = chat.members.find((id) => id !== sent.author)!
   responders.set(chatId, { sender, id: sent.id })
-  typing.refresh()
+  updateTyping()
   try {
     await wait(1800)
     if (!settings.replies || viewer.getState() !== sent.author) {
       return
     }
-    await save((data) => {
+    await saveReply((data) => {
       const room = getChat(data, chatId, sender)
       if (room.messages.at(-1)?.id !== sent.id) {
         return
@@ -266,12 +269,15 @@ async function simulateReply(chatId: string, sent: Message) {
   } finally {
     if (responders.get(chatId)?.id === sent.id) {
       responders.delete(chatId)
-      typing.refresh()
+      updateTyping()
     }
   }
 }
 
 async function deliver(item: Pending) {
+  const saveMessage = History.bindCause(save)
+  const reply = History.bindCause(simulateReply)
+  const updateOutbox = History.bindCause(() => outbox.refresh())
   const { chatId, message } = item
   const fail = settings.failNext
   if (fail) {
@@ -279,13 +285,13 @@ async function deliver(item: Pending) {
     demo.refresh()
   }
   pending.set(message.id, item)
-  outbox.refresh()
+  updateOutbox()
   await wait(400)
   try {
     if (fail) {
       throw new Error('Simulated connection failure')
     }
-    await save((data) => {
+    await saveMessage((data) => {
       const room = getChat(data, chatId, message.author)
       if (!room.messages.some((m) => m.id === message.id)) {
         // A late retry belongs after messages delivered in the meantime.
@@ -295,12 +301,12 @@ async function deliver(item: Pending) {
     pending.delete(message.id)
     if (settings.replies) {
       // A failed simulated reply must never mark a committed send as failed.
-      simulateReply(chatId, message).catch(() => {})
+      reply(chatId, message).catch(() => {})
     }
   } catch {
     item.failed = true
   } finally {
-    outbox.refresh()
+    updateOutbox()
   }
 }
 

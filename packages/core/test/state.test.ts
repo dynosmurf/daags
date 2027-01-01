@@ -565,3 +565,106 @@ it('settles a query from another realm and ignores work that releases itself', a
   expect(node.pendingPromise).toBeNull()
   expect(notify).not.toHaveBeenCalled()
 })
+
+it('separates mutations in one tick and distinguishes refreshes from propagation', () => {
+  let count = 0
+  let offset = 0
+  const input = new Entity('input', [], () => count)
+  const sum = new Entity('sum', [input], () => input.getState()! + offset)
+  const change = new Mutation('add', [input], () => {
+    count++
+    input.refresh()
+  }).getFn()
+  sum.mount()
+  expect(new Set(History.events.map((e) => e.cause.id)).size).toBe(1)
+  expect(History.events[0].cause).toMatchObject({ type: 'mount', key: 'sum' })
+  History.clear()
+  change()
+  change()
+  offset++
+  sum.refresh()
+  const events = History.events
+  expect(events.map((e) => e.derived)).toEqual([
+    false,
+    false,
+    true,
+    false,
+    false,
+    true,
+    false
+  ])
+  expect(events[0].tick).toBe(events[3].tick)
+  expect(events[0].cause).toMatchObject({ type: 'mutation', key: 'add' })
+  expect(events[2].cause).toBe(events[0].cause)
+  expect(events[3].cause.id).not.toBe(events[0].cause.id)
+  expect(events[5].cause).toBe(events[3].cause)
+  expect(events[6].cause).toMatchObject({ type: 'refresh', key: 'sum' })
+  sum.unmount()
+})
+
+it('retains the initiating cause when async calculations settle out of order', async () => {
+  const one = deferred<number>()
+  const two = deferred<number>()
+  const start = (name: string, request: Promise<number>) => {
+    let ready = false
+    const input = new Entity(name, [], () => (ready ? request : 0))
+    const double = new Entity(
+      name + 'Double',
+      [input],
+      () => 2 * input.getState()!
+    )
+    double.mount()
+    new Mutation('read', [input], () => {
+      ready = true
+      input.refresh()
+    }).getFn()()
+    return History.events.at(-1)!.cause
+  }
+  const first = start('first', one.promise)
+  const second = start('second', two.promise)
+  expect(first.id).not.toBe(second.id)
+  History.clear()
+  two.resolve(5)
+  await two.promise
+  one.reject(new Error('unavailable'))
+  await one.promise.catch(() => {})
+  expect(History.events.map((e) => [e.type, e.derived, e.cause])).toEqual([
+    ['change', false, second],
+    ['change', true, second],
+    ['error', false, first],
+    ['error', true, first]
+  ])
+})
+
+it('keeps nested and deferred writes in their own groups without leaking context', () => {
+  let a = 0
+  let b = 0
+  const foo = new Entity('foo', [], () => ++a)
+  const bar = new Entity('bar', [], () => ++b)
+  foo.mount()
+  bar.mount()
+  const inner = new Mutation('inner', [bar], () => bar.refresh()).getFn()
+  const outer = new Mutation('outer', [foo], () => {
+    inner()
+    foo.refresh()
+    return History.bindCause(() => foo.refresh())
+  }).getFn()
+  History.clear()
+  const later = outer()
+  const [first, second] = History.events
+  const update = (key: string) =>
+    History.events.find((e) => e.type === 'change' && e.entity.key === key)
+  expect(update('foo')?.cause).toBe(first.cause)
+  expect(update('bar')?.cause).toBe(second.cause)
+  later()
+  expect(History.events.at(-1)?.cause).toBe(first.cause)
+  foo.refresh()
+  expect(History.events.at(-1)?.cause.type).toBe('refresh')
+  expect(() =>
+    new Mutation('fail', [], () => {
+      throw Error('oops')
+    }).getFn()()
+  ).toThrow('oops')
+  bar.refresh()
+  expect(History.events.at(-1)?.cause.type).toBe('refresh')
+})
