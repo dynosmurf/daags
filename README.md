@@ -17,6 +17,23 @@ Select a graph node to see its inputs and value. Choose a state event to inspect
 
 [Hosted calendar example](https://daags-calendar-example.netlify.app/calendar/1)
 
+## Run the chat demo
+
+Relay is a browser-local chat app. If the calendar server is already running, open [Relay at /chat/](http://localhost:5173/chat/). To run chat on its own, use the URL printed by Vite after running these commands from the repository root.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm --filter example-chat-app dev
+```
+
+- Send a message in **Weekend Crew** and wait for a simulated reply. Press **Enter** to send or **Shift+Enter** for a new line. The message menu lets you react, reply or save a message.
+- Open **State graph** and select `outbox`. In **Demo settings**, enable **Fail the next send**. Send a message, then choose **Retry**. Select a `change outbox` event to inspect the pending or failed message, then choose **follow latest** to see the queue clear.
+- To try both sides, open the same URL in two tabs of the same browser profile. In **Demo settings**, turn off **Simulated replies** in both tabs and choose **Maya Chen** in one. Open **Weekend Crew** in both tabs.
+
+In [the chat graph](examples/chat-app/src/state.ts), `workspace` loads from IndexedDB. Together with `viewer` and `roomId`, it determines the inbox and active conversation. The `timeline` entity combines delivered messages with the current user's pending and failed sends.
+
+Messages and photos stay in this browser for this origin. Tabs notify one another of changes using BroadcastChannel. Drafts and unsent messages last until reload. Profiles are for demonstration only. Anyone with access to this browser can switch profiles and inspect the local data.
+
 ## Read and update state
 
 ```tsx
