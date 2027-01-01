@@ -1,17 +1,12 @@
-import { Entity, Mutation, EntityDeps } from '@daags/core'
-import { ICalDate, ICalMonth, CalMonth } from './dates'
-
-/**
-Create a modified push state method that triggers window events so we can update
-state in response to url modifications
-*/
-const oldPushState = history.pushState
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const myPushState = function (...args: any) {
-  oldPushState.apply(history, args)
-  const event = new Event('pushState', args)
-  window.dispatchEvent(event)
-}
+import { Entity, Mutation } from '@daags/core'
+import {
+  ICalDate,
+  ICalMonth,
+  CalMonth,
+  getCurrentMonth,
+  parseDay,
+  parseMonth
+} from './dates'
 
 export interface IEvent {
   id: string
@@ -23,14 +18,18 @@ export interface IEvent {
   calendarId: string
 }
 
-export const getDefaultEvent = () => {
+export const getDefaultEvent = (day: ICalDate | null) => {
+  const start = day
+    ? new Date(day.year, day.month - 1, day.date, 9)
+    : new Date()
+  const end = new Date(start.getTime() + 3600000)
   return {
-    id: '0',
+    id: '',
     title: '',
     description: '',
-    date: new Date(),
-    startTime: new Date(),
-    endTime: new Date(),
+    date: start,
+    startTime: start,
+    endTime: end,
     calendarId: '-1'
   }
 }
@@ -39,17 +38,34 @@ export interface ICalendar {
   id: string
   name: string
   color: string
-  desc: string
+  desc?: string
 }
 
 /* urlState */
 
 const urlState = new Entity('urlState' as const, [], () => window.location.href)
 
-window.addEventListener('pushState', function () {
-  // make sure whenever we navigate all children are notified of this change
-  urlState.handleParentChange()
-})
+// One navigation must produce one history entry and one graph update.
+function syncLocation() {
+  Entity.batch(() => {
+    isEditingActiveEvent = false
+    editingActiveEvent.handleParentChange()
+    urlState.handleParentChange()
+  })
+}
+window.addEventListener('popstate', syncLocation)
+
+function navigate(url: URL) {
+  if (url.href !== window.location.href) {
+    history.pushState({}, '', url)
+  }
+  syncLocation()
+}
+
+function clearSelection(url: URL) {
+  url.searchParams.delete('activeDate')
+  url.searchParams.delete('activeEventId')
+}
 
 /* calendarId */
 
@@ -63,16 +79,15 @@ const getCalendarIdFromUrl = (url: string): string | null => {
   }
 }
 
-const navigateToCalendarId = (currentUrl: string, calendarId: string) => {
+function navigateToCalendarId(currentUrl: string, id?: string) {
   const url = new URL(currentUrl)
-  const params = new URLSearchParams(url.search)
-  myPushState({}, '', `/calendar/${calendarId}?${params.toString()}`)
+  url.pathname = id ? `/calendar/${id}` : '/calendar'
+  clearSelection(url)
+  navigate(url)
 }
 
-const calendarId = new Entity(
-  'calendarId' as const,
-  [urlState],
-  (deps: EntityDeps) => getCalendarIdFromUrl(deps[0].getState())
+const calendarId = new Entity('calendarId' as const, [urlState], ([location]) =>
+  getCalendarIdFromUrl(location.getState()!)
 )
 
 export const setCalendarId = new Mutation(
@@ -85,11 +100,7 @@ export const setCalendarId = new Mutation(
 export const clearCalendarId = new Mutation(
   'clearCalendarId' as const,
   [urlState],
-  (deps) => {
-    const url = new URL(deps.urlState.getState() || '')
-    const params = new URLSearchParams(url.search)
-    myPushState({}, '', `/calendar?${params.toString()}`)
-  }
+  (deps) => navigateToCalendarId(deps.urlState.getState() || '')
 )
 
 /* auth */
@@ -104,17 +115,12 @@ const calendarAPI = new Entity('calendarApi' as const, [], () => {})
 
 /* calendars */
 
-async function getCalendars() {
-  // mock api call
-
-  const request_promise = fetch('/api/calendars').then(async (response) => {
-    const result = await response.json()
-    return result
-  })
-
-  const calendars = await request_promise
-
-  return calendars
+async function getCalendars(): Promise<ICalendar[]> {
+  const response = await fetch('/api/calendars')
+  if (!response.ok) {
+    throw new Error('Failed to load calendars')
+  }
+  return response.json()
 }
 
 export const calendars = new Entity(
@@ -123,240 +129,150 @@ export const calendars = new Entity(
   getCalendars
 )
 
-interface IAPIRequest<T> {
-  promise: Promise<T>
-  timestamp: number
-  status: 'pending' | 'success' | 'error'
+// In-flight writes are UI state. Only successful writes invalidate the event list.
+type Requests = Record<string, { status: 'pending'; id?: string }>
+const createRequests: Requests = {}
+const deleteRequests: Requests = {}
+const updateRequests: Requests = {}
+let nextRequest = 0
+let revision = 0
+const eventRevision = new Entity('eventRevision', [], () => revision)
+
+export const eventAPI = new Entity('eventAPI', [], () => ({
+  createRequests: { ...createRequests },
+  deleteRequests: { ...deleteRequests },
+  updateRequests: { ...updateRequests }
+}))
+
+async function writeEvent(
+  requests: Requests,
+  url: string,
+  options: RequestInit,
   id?: string
-}
-
-type APIRequestDict<T> = {
-  [key: string]: IAPIRequest<T>
-}
-
-const createRequests: APIRequestDict<any> = {}
-const deleteRequests: APIRequestDict<any> = {}
-const updateRequests: APIRequestDict<any> = {}
-
-function getUUID() {
-  return Math.random().toString(36).substring(7)
-}
-
-const createEvent = async (newEvent: IEvent) => {
-  // mock request promise
-  const requestId = getUUID()
-
-  const requestPromise = fetch(`/api/calendar/${newEvent.calendarId}/events`, {
-    method: 'POST',
-    body: JSON.stringify(newEvent)
-  })
-  createRequests[requestId] = {
-    promise: requestPromise,
-    timestamp: Date.now(),
-    status: 'pending'
-  }
-
-  await requestPromise
-  createRequests[requestId] = {
-    ...createRequests[requestId],
-    status: 'success'
-  }
-
-  return newEvent
-}
-
-const deleteEvent = async (calendarId: string, eventId: string) => {
-  // mock request promise
-  const requestId = getUUID()
-
-  const requestPromise = fetch(
-    `/api/calendar/${calendarId}/events/${eventId}`,
-    { method: 'DELETE' }
-  )
-
-  deleteRequests[requestId] = {
-    promise: requestPromise,
-    timestamp: Date.now(),
-    status: 'pending',
-    id: eventId
-  }
-  await requestPromise
-  deleteRequests[requestId] = {
-    ...deleteRequests[requestId],
-    status: 'success'
-  }
-
-  return requestPromise
-}
-
-const updateEvent = async (modifiedEvent: IEvent) => {
-  // mock request promise
-  const requestId = getUUID()
-  const requestPromise = fetch(`/api/calendar/${calendarId}/events`, {
-    method: 'PUT',
-    body: JSON.stringify(modifiedEvent)
-  })
-
-  updateRequests[requestId] = {
-    promise: requestPromise,
-    timestamp: Date.now(),
-    status: 'pending',
-    id: modifiedEvent.id
-  }
-  await requestPromise
-  updateRequests[requestId] = {
-    ...updateRequests[requestId],
-    status: 'success'
-  }
-
-  return requestPromise
-}
-
-const getEventApiState = () => {
-  return {
-    createRequests: { ...createRequests },
-    deleteRequests: { ...deleteRequests },
-    updateRequests: { ...updateRequests }
+) {
+  const token = ++nextRequest
+  requests[token] = { status: 'pending', id }
+  eventAPI.handleParentChange()
+  try {
+    const response = await fetch(url, options)
+    if (!response.ok) {
+      throw new Error('Write failed (' + response.status + ')')
+    }
+    revision++
+    eventRevision.handleParentChange()
+    return response
+  } finally {
+    delete requests[token]
+    eventAPI.handleParentChange()
   }
 }
-
-export const eventAPI = new Entity('eventAPI' as const, [], getEventApiState)
 
 export const createEventMutation = new Mutation(
-  'createEvent' as const,
-  [eventAPI],
-  (deps, event: IEvent) => {
-    const p = createEvent(event).then((e) => {
-      deps.eventAPI.handleParentChange()
-      return e
-    })
-    deps.eventAPI.handleParentChange()
-    return p
+  'createEvent',
+  [eventAPI, eventRevision],
+  async (_, event: IEvent) => {
+    const response = await writeEvent(
+      createRequests,
+      `/api/calendar/${event.calendarId}/events`,
+      { method: 'POST', body: JSON.stringify({ ...event, id: undefined }) }
+    )
+    const saved = await response.json()
+    return { ...event, id: saved.id }
   }
 )
 export const updateEventMutation = new Mutation(
-  'updateEvent' as const,
-  [eventAPI],
-  (deps, event: IEvent) => {
-    const p = updateEvent(event).then(() => {
-      deps.eventAPI.handleParentChange()
-    })
-    deps.eventAPI.handleParentChange()
-    return p
-  }
+  'updateEvent',
+  [eventAPI, eventRevision],
+  (_, event: IEvent) =>
+    writeEvent(
+      updateRequests,
+      `/api/calendar/${event.calendarId}/events`,
+      { method: 'PUT', body: JSON.stringify(event) },
+      event.id
+    )
 )
 export const deleteEventMutation = new Mutation(
-  'deleteEvent' as const,
-  [eventAPI],
-  (deps, calendarId: string, eventId: string) => {
-    const p = deleteEvent(calendarId, eventId).then(() => {
-      deps.eventAPI.handleParentChange()
-    })
-    deps.eventAPI.handleParentChange()
-    return p
-  }
+  'deleteEvent',
+  [eventAPI, eventRevision],
+  (_, calendarId: string, eventId: string) =>
+    writeEvent(
+      deleteRequests,
+      `/api/calendar/${calendarId}/events/${eventId}`,
+      { method: 'DELETE' },
+      eventId
+    )
 )
 
 /* activeCalendar */
 
-const getActiveCalendar = ([calendarId, calendars]: EntityDeps) => {
-  const calendars_list = calendars.getState()
-  if (calendars_list === null) {
-    return null
-  }
-
-  return calendars_list.find((calendar: ICalendar) => {
-    return calendar.id === calendarId.getState()
-  })
-}
-
 export const activeCalendar = new Entity(
-  'activeCalendar' as const,
+  'activeCalendar',
   [calendarId, calendars],
-  getActiveCalendar
+  () =>
+    calendars
+      .getState()
+      ?.find((calendar) => calendar.id === calendarId.getState()) ?? null
 )
 
 /* activeMonth */
 
-const getActiveMonthFromUrlParam = (url: string): ICalMonth | null => {
-  const parsedUrl = new URL(url)
-  const params = new URLSearchParams(parsedUrl.search)
-  const activeDateString = params.get('activeMonth')
-  if (!activeDateString) {
-    return new CalMonth(new Date().getFullYear(), new Date().getMonth() + 1)
-  }
-  try {
-    return new CalMonth(
-      parseInt(activeDateString.split('-')[0], 10),
-      parseInt(activeDateString.split('-')[1], 10)
-    )
-  } catch (e) {
-    return null
-  }
+function monthFromUrl(url: URL) {
+  const month = parseMonth(url.searchParams.get('activeMonth'))
+  const day = parseDay(url.searchParams.get('activeDate'))
+  return month ?? (day ? new CalMonth(day.year, day.month) : getCurrentMonth())
 }
 
-const navigateToActiveMonth = (
-  url: string,
-  activeDate: ICalMonth | ICalDate | null
-) => {
-  const parsedUrl = new URL(url)
-  const params = new URLSearchParams(parsedUrl.search)
-  if (activeDate === null) {
-    params.delete('activeMonth')
-  } else {
-    params.set('activeMonth', `${activeDate.year}-${activeDate.month}`)
-  }
-  myPushState({}, '', `${parsedUrl.pathname}?${params.toString()}`)
-}
-
-export const activeMonth = new Entity(
-  'activeMonth' as const,
-  [urlState],
-  (deps) => {
-    return getActiveMonthFromUrlParam(deps[0].getState())
-  }
+export const activeMonth = new Entity('activeMonth', [urlState], ([location]) =>
+  monthFromUrl(new URL(location.getState()!))
 )
 
 export const setActiveMonth = new Mutation(
-  'setActiveMonth' as const,
+  'setActiveMonth',
   [urlState],
-  (deps, activeDate: ICalMonth | ICalDate | null) => {
-    navigateToActiveMonth(deps.urlState.getState() || '', activeDate)
+  (deps, month: ICalMonth | null) => {
+    const url = new URL(deps.urlState.getState() || '')
+    clearSelection(url)
+    if (month) {
+      url.searchParams.set('activeMonth', `${month.year}-${month.month}`)
+    } else {
+      url.searchParams.delete('activeMonth')
+    }
+    navigate(url)
   }
 )
 
 /* currentMonthEvents */
 
-const getEvents = async (calendarId: string | null, activeMonth: ICalMonth | null) => {
-  // mock api call
-  if (calendarId === null || !activeMonth) {
+const getEvents = async (
+  calendarId: string | null,
+  activeMonth: ICalMonth | null
+) => {
+  if (!calendarId || !activeMonth) {
     return null
   }
-
-  const request_promise = fetch(`/api/calendar/${calendarId}/events?activeMonth=${activeMonth.year}-${activeMonth.month}`).then(
-    async (response) => {
-      const result = (await response.json()) as any[]
-      const formattedResult = []
-      for (const event of result) {
-        formattedResult.push({
-          ...event,
-          date: new Date(event.date),
-          startTime: new Date(event.startTime),
-          endTime: new Date(event.endTime)
-        })
-      }
-      return formattedResult as IEvent[]
-    }
+  const response = await fetch(
+    `/api/calendar/${calendarId}/events?activeMonth=${activeMonth.year}-${activeMonth.month}`
   )
-
-  const events = await request_promise
-
-  return events
+  if (!response.ok) {
+    throw new Error('Failed to load events')
+  }
+  type EventJson = Omit<IEvent, 'date' | 'startTime' | 'endTime'> & {
+    date: string
+    startTime: string
+    endTime: string
+  }
+  const events: EventJson[] = await response.json()
+  return events.map((event) => ({
+    ...event,
+    date: new Date(event.date),
+    startTime: new Date(event.startTime),
+    endTime: new Date(event.endTime)
+  }))
 }
 
 export const currentMonthEvents = new Entity(
   'currentMonthEvents' as const,
-  [calendarId, activeMonth, eventAPI, auth],
+  [calendarId, activeMonth, eventRevision, auth],
   (deps) => {
     return getEvents(deps[0].getState(), deps[1].getState())
   }
@@ -364,75 +280,50 @@ export const currentMonthEvents = new Entity(
 
 /* activeDate */
 
-function getSearchFromPath(url: string) {
-  const urlObj = new URL(url)
-  const search = urlObj.search
-
-  return search
-}
-
-const getActiveDateFromUrlParam = (url: string): ICalDate | null => {
-  const params = new URLSearchParams(getSearchFromPath(url))
-  const activeDateString = params.get('activeDate')
-  if (!activeDateString) {
-    return null
-  }
-  try {
-    return {
-      year: parseInt(activeDateString.split('-')[0], 10),
-      month: parseInt(activeDateString.split('-')[1], 10),
-      date: parseInt(activeDateString.split('-')[2], 10)
-    }
-  } catch (e) {
-    return null
-  }
-}
-
-const navigateToActiveDate = (url: string, activeDate: ICalDate | null) => {
-  const parsedUrl = new URL(url)
-  const params = new URLSearchParams(parsedUrl.search)
-  if (activeDate === null) {
-    params.delete('activeDate')
-  } else {
-    params.set(
-      'activeDate',
-      `${activeDate.year}-${activeDate.month}-${activeDate.date}`
-    )
-  }
-  myPushState({}, '', `${parsedUrl.pathname}?${params.toString()}`)
-}
-
 export const activeDate = new Entity(
-  'activeDate' as const,
-  [urlState],
-  (deps) => {
-    return getActiveDateFromUrlParam(deps[0].getState())
+  'activeDate',
+  [urlState, activeMonth],
+  ([location, month]) => {
+    const day = parseDay(
+      new URL(location.getState()!).searchParams.get('activeDate')
+    )
+    const current = month.getState()
+    return day && day.year === current?.year && day.month === current.month
+      ? day
+      : null
   }
 )
 
 export const setActiveDate = new Mutation(
-  'setActiveDate' as const,
+  'setActiveDate',
   [urlState],
-  (deps, activeDate: ICalDate | null) => {
-    navigateToActiveDate(deps.urlState.getState() || '', activeDate)
+  (deps, day: ICalDate | null) => {
+    const url = new URL(deps.urlState.getState() || '')
+    clearSelection(url)
+    if (day) {
+      url.searchParams.set('activeMonth', `${day.year}-${day.month}`)
+      url.searchParams.set('activeDate', `${day.year}-${day.month}-${day.date}`)
+    }
+    navigate(url)
   }
 )
 
 /* activeDateEvents */
 
-const getActiveDateEvents = (activeDate: ICalDate, events: IEvent[]) => {
+const getActiveDateEvents = (
+  activeDate: ICalDate | null,
+  events: IEvent[] | null
+) => {
   if (events === null || activeDate === null) {
     return null
   }
-  const r =
-    events.filter((event: IEvent) => {
-      return (
-        event.date.getFullYear() === activeDate.year &&
-        event.date.getMonth() + 1 === activeDate.month &&
-        event.date.getDate() === activeDate.date
-      )
-    }) || null
-  return r
+  return events.filter((event: IEvent) => {
+    return (
+      event.date.getFullYear() === activeDate.year &&
+      event.date.getMonth() + 1 === activeDate.month &&
+      event.date.getDate() === activeDate.date
+    )
+  })
 }
 
 export const activeDateEvents = new Entity(
@@ -462,14 +353,14 @@ const getActiveEventIdFromUrlParam = (url: string): string | null => {
   return activeEventIdString
 }
 
-const navigateToActiveEventId = (url: string, activeEventId: string | null) => {
-  const params = new URLSearchParams(new URL(url).search)
-  if (activeEventId === null) {
-    params.delete('activeEventId')
+const navigateToActiveEventId = (current: string, id: string | null) => {
+  const url = new URL(current)
+  if (id === null) {
+    url.searchParams.delete('activeEventId')
   } else {
-    params.set('activeEventId', '' + activeEventId)
+    url.searchParams.set('activeEventId', id)
   }
-  myPushState({}, '', `${location.pathname}?${params.toString()}`)
+  navigate(url)
 }
 
 export const activeEventId = new Entity('activeEventId', [urlState], (deps) => {
@@ -486,7 +377,10 @@ export const setActiveEventId = new Mutation(
 
 /* activeEvent */
 
-const getActiveEvent = (activeEventId: string, events: IEvent[]) => {
+const getActiveEvent = (
+  activeEventId: string | null,
+  events: IEvent[] | null
+) => {
   if (!events) {
     return null
   }

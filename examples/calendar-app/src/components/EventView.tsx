@@ -15,11 +15,11 @@ export function EventView() {
 
   const handleUnfocus = useCallback(() => {
     setActiveEventIdFn(null)
-  }, [setActiveEventId])
+  }, [setActiveEventIdFn])
 
   const handleEdit = useCallback(() => {
     setEditingActiveEventFn(true)
-  }, [setEditingActiveEvent])
+  }, [setEditingActiveEventFn])
 
   if (event === null) {
     return null

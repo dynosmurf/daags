@@ -1,24 +1,13 @@
-import { createServer } from 'miragejs'
-
-export interface ICalendar {
-  id: string
-  name: string
-  color: string
-}
-
-export interface IEvent {
-  id: string
-  title: string
-  date: Date
-  startTime: Date
-  endTime: Date
-  description: string
-  calendarId: number
-}
+import { createServer, Response } from 'miragejs'
+import type { IEvent } from './entities'
 
 const calendarNames = ['Work', 'Personal', 'Family', 'Friends']
 const calendarColors = ['#E4572E', '#17BEBB', '#FFC914', '#76B041']
-const calendars = calendarNames.map((name, id) => ({id: `${id}`, name, color: calendarColors[id]}))
+const calendars = calendarNames.map((name, id) => ({
+  id: `${id}`,
+  name,
+  color: calendarColors[id]
+}))
 
 const eventTitles = [
   'Date Night',
@@ -27,23 +16,30 @@ const eventTitles = [
   'Sales meeting',
   'Movie Night'
 ]
+// Seed the visible local day, even on a UTC month boundary.
+const today = new Date()
+today.setHours(0, 0, 0, 0)
 const events = eventTitles.map((title, i) => ({
-  title: eventTitles[i],
-  date: new Date(
-    `${new Date().toISOString().split('T')[0]}T0${i}:00:00.000Z`
-  ),
-  startTime: new Date(
-    `${new Date().toISOString().split('T')[0]}T0${i}:00:00.000Z`
-  ),
-  endTime: new Date(
-    `${new Date().toISOString().split('T')[0]}T0${i + 1}:00:00.000Z`
-  ),
+  title,
+  date: today,
+  startTime: new Date(new Date(today).setHours(i)),
+  endTime: new Date(new Date(today).setHours(i + 1)),
   description: `This is event ${i}`,
   calendarId: '1'
 }))
 
+function parseEvent(body: string): IEvent {
+  const event = JSON.parse(body)
+  return {
+    ...event,
+    date: new Date(event.date),
+    startTime: new Date(event.startTime),
+    endTime: new Date(event.endTime)
+  }
+}
+
 export default function () {
-  createServer({
+  return createServer({
     seeds(server) {
       server.db.loadData({
         calendars,
@@ -51,47 +47,68 @@ export default function () {
       })
     },
     routes() {
-      this.get('/api/calendars', (schema) => {
-        return schema.db.calendars
-      }, { timing: 3000})
+      this.get(
+        '/api/calendars',
+        (schema) => {
+          return schema.db.calendars
+        },
+        { timing: 3000 }
+      )
       this.get(
         '/api/calendar/:calendarId/events',
         (schema, request) => {
           const calendarId = request.params.calendarId
-          if (request.queryParams.activeMonth && !Array.isArray(request.queryParams.activeMonth)) {
-            const [activeYear, activeMonth] = request.queryParams.activeMonth.split('-')
+          if (!schema.db.calendars.find(calendarId)) {
+            return new Response(404)
+          }
+          if (
+            request.queryParams.activeMonth &&
+            !Array.isArray(request.queryParams.activeMonth)
+          ) {
+            const [activeYear, activeMonth] =
+              request.queryParams.activeMonth.split('-')
             const allEvents = schema.db.events
             return allEvents.filter((event) => {
-              return event.calendarId === calendarId && '' + event.date.getFullYear() === activeYear && '' + (event.date.getMonth() + 1) === activeMonth
+              return (
+                event.calendarId === calendarId &&
+                '' + event.date.getFullYear() === activeYear &&
+                '' + (event.date.getMonth() + 1) === activeMonth
+              )
             })
           }
           return []
         },
         { timing: 2000 }
       )
-      this.post(
-        '/api/calendar/:calendarId/events',
-        function (schema, request) {
-          const newEvent = JSON.parse(request.requestBody)
-          newEvent.date = new Date(newEvent.date)
-          newEvent.startTime = new Date(newEvent.startTime)
-          newEvent.endTime = new Date(newEvent.endTime)
-          schema.db.events.insert(newEvent)
-          return true
+      this.post('/api/calendar/:calendarId/events', function (schema, request) {
+        const event = parseEvent(request.requestBody)
+        if (
+          event.calendarId !== request.params.calendarId ||
+          !schema.db.calendars.find(event.calendarId)
+        ) {
+          return new Response(404)
         }
-      )
+        return schema.db.events.insert({ ...event, id: undefined })
+      })
       this.put('/api/calendar/:calendarId/events', function (schema, request) {
-        const updatedEvent = JSON.parse(request.requestBody)
-        updatedEvent.date = new Date(updatedEvent.date)
-        updatedEvent.startTime = new Date(updatedEvent.startTime)
-        updatedEvent.endTime = new Date(updatedEvent.endTime)
-        schema.db.events.update(updatedEvent.id, updatedEvent)
+        const event = parseEvent(request.requestBody)
+        if (
+          event.calendarId !== request.params.calendarId ||
+          schema.db.events.find(event.id)?.calendarId !== event.calendarId
+        ) {
+          return new Response(404)
+        }
+        schema.db.events.update(event.id, event)
         return true
       })
       this.delete(
         '/api/calendar/:calendarId/events/:eventId',
         function (schema, request) {
-          schema.db.events.remove(request.params.eventId)
+          const { eventId, calendarId } = request.params
+          if (schema.db.events.find(eventId)?.calendarId !== calendarId) {
+            return new Response(404)
+          }
+          schema.db.events.remove(eventId)
           return true
         }
       )

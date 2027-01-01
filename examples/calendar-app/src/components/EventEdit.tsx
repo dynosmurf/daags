@@ -3,10 +3,10 @@ import { getTime, setTime } from '../dates'
 import {
   IEvent,
   activeEvent,
+  activeDate,
   setEditingActiveEvent,
   createEventMutation,
   updateEventMutation,
-  setActiveEventId,
   getDefaultEvent,
   eventAPI,
   activeCalendar
@@ -16,49 +16,51 @@ import { Spinner } from './ui/Spinner'
 
 export function EventEdit() {
   const event = useEntity(activeEvent)
-  const activeEventVal = useEntity(activeEvent)
-  const isNew = activeEventVal === null
+  const day = useEntity(activeDate)
+  const isNew = event === null
   const setEditingActiveEventFn = useMutation(setEditingActiveEvent)
   const activeCalendarVal = useEntity(activeCalendar)
   const createEvent = useMutation(createEventMutation)
   const updateEvent = useMutation(updateEventMutation)
-  const setActiveEventIdFn = useMutation(setActiveEventId)
   const eventAPIVal = useEntity(eventAPI)
 
   const isRequestPending =
-    Object.values(eventAPIVal?.updateRequests || {})
-      .map((request) => {
-        return event && request.id === event.id && request.status === 'pending'
-      })
-      .some((e) => e) ||
-    Object.values(eventAPIVal?.createRequests || {})
-      .map((request) => {
-        return request.status === 'pending'
-      })
-      .some((e) => e)
+    Object.values(eventAPIVal?.updateRequests ?? {}).some(
+      (request) => request.id === event?.id
+    ) || Object.keys(eventAPIVal?.createRequests ?? {}).length > 0
 
   const handleUnfocus = useCallback(() => {
     setEditingActiveEventFn(false)
-  }, [setEditingActiveEvent])
+  }, [setEditingActiveEventFn])
 
   const [localEvent, setLocalEvent] = useState<IEvent>(
-    event ?? getDefaultEvent()
+    event ?? getDefaultEvent(day)
   )
 
-  const handleSave = useCallback(() => {
-    if (isNew) {
-      localEvent.calendarId = activeCalendarVal.id
-      createEvent(localEvent).then((newEvent) => {
-        setActiveEventIdFn(null)
-        setLocalEvent(newEvent)
-        setEditingActiveEventFn(false)
-      })
-    } else {
-      updateEvent(localEvent).then(() => {
-        setEditingActiveEventFn(false)
-      })
+  const [error, setError] = useState<string | null>(null)
+  const handleSave = async () => {
+    if (isRequestPending || !activeCalendarVal) {
+      return
     }
-  }, [isNew, localEvent])
+    if (
+      !localEvent.title.trim() ||
+      localEvent.endTime <= localEvent.startTime
+    ) {
+      setError('Enter a title and an end time after the start time.')
+      return
+    }
+    setError(null)
+    try {
+      if (isNew) {
+        await createEvent({ ...localEvent, calendarId: activeCalendarVal.id })
+      } else {
+        await updateEvent(localEvent)
+      }
+      setEditingActiveEventFn(false)
+    } catch {
+      setError('Could not save the event. Please try again.')
+    }
+  }
 
   return (
     <>
@@ -112,9 +114,12 @@ export function EventEdit() {
           </div>
 
           <div className="py-2">
-            <label className="font-thin text-sm">Start Time</label>
+            <label htmlFor="start-time" className="font-thin text-sm">
+              Start Time
+            </label>
             <div>
               <input
+                id="start-time"
                 type="time"
                 value={getTime(localEvent.startTime)}
                 onChange={(e) =>
@@ -127,9 +132,12 @@ export function EventEdit() {
             </div>
           </div>
           <div className="py-2">
-            <label className="font-thin text-sm">End Time</label>
+            <label htmlFor="end-time" className="font-thin text-sm">
+              End Time
+            </label>
             <div>
               <input
+                id="end-time"
                 type="time"
                 value={getTime(localEvent.endTime)}
                 onChange={(e) =>
@@ -154,7 +162,9 @@ export function EventEdit() {
           </div>
         </div>
         <div className="flex justify-end p-4 border-t rounded-b dark:border-gray-600">
+          {error && <p role="alert">{error}</p>}
           <button
+            disabled={isRequestPending}
             className="rounded-md bg-indigo-600 px-3.5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-indigo-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
             onClick={handleSave}
           >
