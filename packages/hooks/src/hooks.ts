@@ -1,5 +1,8 @@
 import { useSyncExternalStore, useCallback, useMemo, useRef } from 'react'
 import type { Entity, Mutation } from '@daags/core'
+import { recorded, useReplayFrame } from './replay'
+
+const noSubscription = () => () => {}
 
 export function useSubscription<T>(entity: Entity<T, string>) {
   // Best-effort inspector label, captured once per hook instead of on each render.
@@ -32,13 +35,17 @@ export function useSubscription<T>(entity: Entity<T, string>) {
 }
 
 export function useEntity<T>(entity: Entity<T, string>) {
-  const read = () => entity.getState()
-  return useSyncExternalStore(useSubscription(entity), read, read)
+  const frame = useReplayFrame()
+  const subscribe = useSubscription(entity)
+  const read = () => (frame ? recorded(frame, entity).value : entity.getState())
+  return useSyncExternalStore(frame ? noSubscription : subscribe, read, read)
 }
 
 export function useEntityState<T>(entity: Entity<T, string>) {
-  const read = () => entity.getSnapshot()
-  return useSyncExternalStore(useSubscription(entity), read, read)
+  const frame = useReplayFrame()
+  const subscribe = useSubscription(entity)
+  const read = () => (frame ? recorded(frame, entity) : entity.getSnapshot())
+  return useSyncExternalStore(frame ? noSubscription : subscribe, read, read)
 }
 
 export function useMutation<
@@ -46,5 +53,13 @@ export function useMutation<
   P extends unknown[],
   M
 >(mutation: Mutation<T, P, M, string>) {
-  return useMemo(() => mutation.getFn(), [mutation])
+  const replaying = !!useReplayFrame()
+  return useMemo(() => {
+    if (replaying) {
+      return () => {
+        throw new Error('Cannot run ' + mutation.key + ' in a read-only replay')
+      }
+    }
+    return mutation.getFn()
+  }, [mutation, replaying])
 }

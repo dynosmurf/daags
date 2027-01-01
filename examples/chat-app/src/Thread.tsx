@@ -5,7 +5,7 @@ import {
   useRef,
   useState
 } from 'react'
-import { useEntity, useMutation } from '@daags/hooks'
+import { useEntity, useMutation, useReplayFrame } from '@daags/hooks'
 import {
   ArrowDown,
   ArrowLeft,
@@ -16,7 +16,7 @@ import {
   Search,
   X
 } from 'lucide-react'
-import { markRead, timeline, typingName, type Draft } from './state'
+import { markRead, timeline, typingName, type Draft, type Row } from './state'
 import { peer, title, unread, type Chat } from './model'
 import { ChatAvatar } from './Avatar'
 import { Composer } from './Composer'
@@ -33,18 +33,44 @@ type Props = {
   toggleGraph: () => void
 }
 
-export function Thread({
+// Keep the subscriptions when switching rooms. Only the local controls,
+// scroll position and draft belong to the keyed conversation.
+export function Thread(props: Props & { replayPending?: Set<string> }) {
+  const rows = useEntity(timeline)
+  const typing = useEntity(typingName)
+  const { chat, me, replayPending } = props
+  // activeChat can change one frame before timeline. Never display the
+  // previous room's messages under the new heading.
+  const stale =
+    replayPending &&
+    rows?.some((row, index) =>
+      row.delivery
+        ? !replayPending.has(row.id)
+        : chat.messages[index]?.id !== row.id
+    )
+  return (
+    <Conversation
+      {...props}
+      key={me + '/' + chat.id}
+      messages={stale || !rows ? chat.messages : rows}
+      typing={stale ? null : typing}
+    />
+  )
+}
+
+function Conversation({
   chat,
   me,
   drafts,
   jump,
   back,
   graph,
-  toggleGraph
-}: Props) {
-  const messages = useEntity(timeline) ?? []
-  const typing = useEntity(typingName)
+  toggleGraph,
+  messages,
+  typing
+}: Props & { messages: Row[]; typing: string | null }) {
   const receipt = useMutation(markRead)
+  const replaying = !!useReplayFrame()
   const key = me + '/' + chat.id
   const [draft, setDraft] = useState<Draft>(
     () => drafts.get(key) ?? { text: '' }
@@ -157,7 +183,7 @@ export function Thread({
   useEffect(() => {
     const viewport = log.current
     const tail = deliveredId && document.getElementById('msg-' + deliveredId)
-    if (!unseen || !viewport || !tail) {
+    if (replaying || !unseen || !viewport || !tail) {
       return
     }
     let saving = false
@@ -191,7 +217,7 @@ export function Thread({
       document.removeEventListener('visibilitychange', mark)
       visible?.disconnect()
     }
-  }, [chat.id, count, deliveredId, unseen, receipt])
+  }, [chat.id, count, deliveredId, unseen, receipt, replaying])
 
   const reply = useCallback(
     (id: string) => {
@@ -338,13 +364,17 @@ export function Thread({
           </>
         )}
       </div>
-      <Composer
-        key={key}
-        draft={draft}
-        update={update}
-        input={input}
-        quote={messages.find((m) => m.id === draft.replyTo)}
-      />
+      {replaying ? (
+        <p className="replay-notice">App replay · Read only</p>
+      ) : (
+        <Composer
+          key={key}
+          draft={draft}
+          update={update}
+          input={input}
+          quote={messages.find((m) => m.id === draft.replyTo)}
+        />
+      )}
       {details && (
         <Modal name={room} close={() => setDetails(false)}>
           <p className="subtle">

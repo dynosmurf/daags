@@ -268,3 +268,65 @@ it('preserves drafts across navigation and lets the user retry a failed send', a
   const saved = (await load()).chats.find((chat) => chat.id === 'weekend')
   expect(saved?.messages.at(-1)?.text).toBe('Pack the tent')
 })
+
+it('rewinds only the displayed room and keeps the live draft and read markers intact', async () => {
+  // Load the real inspector before timing DOM queries on a cold test worker.
+  await import('@daags/visualizer')
+  const { App } = await import('../src/App')
+  const { History } = await import('@daags/core')
+  const { load } = await import('../src/store')
+  render(<App />)
+  const chats = within(await screen.findByRole('navigation', { name: 'Chats' }))
+  fireEvent.click(chats.getByText('Nina Patel'))
+  const draft = composer()
+  fireEvent.change(draft, { target: { value: 'Later today' } })
+  fireEvent.click(button('State graph'))
+  fireEvent.click(await screen.findByRole('button', { name: 'Replay app' }))
+  const count = History.events.length
+  const url = location.href
+  const before = await load()
+  fireEvent.click(button('mutation chooseChat'))
+  const preview = document.querySelector('[data-daags-replay]')!
+  expect(preview.querySelector('.thread-top strong')?.textContent).toBe(
+    'Weekend Crew'
+  )
+  expect(preview.querySelector('textarea')).toBeNull()
+  const thread = () => preview.querySelector('.message-log')!.textContent
+  expect(thread()).toContain('Can’t wait for Saturday!')
+  const slider = screen.getByRole<HTMLInputElement>('slider', {
+    name: 'History position'
+  })
+  const end = Number(slider.max)
+  const next = button('Next frame')
+  for (let i = Number(slider.value); i < end; i++) {
+    fireEvent.click(next)
+    if (
+      preview.querySelector('.thread-top strong')?.textContent === 'Nina Patel'
+    ) {
+      expect(thread()).toContain('Wait until you see the sunset shots')
+      expect(thread()).not.toContain('Can’t wait for Saturday!')
+    }
+  }
+  expect(slider.value).toBe(slider.max)
+  expect(preview.querySelector('.thread-top strong')?.textContent).toBe(
+    'Nina Patel'
+  )
+  const log = preview.querySelector('.message-log')!
+  const last = preview.querySelectorAll('article')[2]
+  Object.defineProperty(log, 'clientHeight', { value: 200 })
+  vi.spyOn(log, 'getBoundingClientRect').mockReturnValue({
+    top: 0,
+    bottom: 200
+  } as DOMRect)
+  vi.spyOn(last, 'getBoundingClientRect').mockReturnValue({
+    bottom: 198
+  } as DOMRect)
+  fireEvent.scroll(log)
+  expect((await load()).version).toBe(before.version)
+  expect(History.events).toHaveLength(count)
+  expect(location.href).toBe(url)
+  fireEvent.click(button('Close graph'))
+  expect(document.querySelector('[data-daags-replay]')).toBeNull()
+  expect(screen.getByDisplayValue('Later today')).toBe(draft)
+  expect(document.activeElement).toBe(button('State graph'))
+})

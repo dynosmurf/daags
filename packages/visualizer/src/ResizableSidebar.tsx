@@ -1,18 +1,23 @@
 import { useState, ReactNode } from 'react'
 import { StateGraph } from './StateGraph'
+import type { ReplayListener } from './Playback'
 
 interface ResizableSidebarProps {
   mainContent: ReactNode
+  onReplayFrame?: ReplayListener
 }
 
-export const WithVisualization = ({ mainContent }: ResizableSidebarProps) => {
+export const WithVisualization = ({
+  mainContent,
+  onReplayFrame
+}: ResizableSidebarProps) => {
   const [sidebarWidth, setSidebarWidth] = useState<string | number>('44%')
 
   return (
-    <div className="flex flex-col lg:flex-row">
+    <div className="dv-layout flex flex-col lg:flex-row">
       {/* Subscribe before the app mounts its first entities. */}
       <div
-        className="order-last relative bg-gray-100 min-w-full max-w-full lg:pl-2 lg:min-w-[360px] lg:max-w-[calc(100%_-_520px)]"
+        className="dv-sidebar order-last relative bg-gray-100 min-w-full max-w-full lg:pl-2 lg:min-w-[360px] lg:max-w-[calc(100%_-_520px)]"
         style={{ width: sidebarWidth }}
       >
         <div
@@ -24,9 +29,9 @@ export const WithVisualization = ({ mainContent }: ResizableSidebarProps) => {
             }
           }}
         />
-        <StateGraph />
+        <StateGraph onReplayFrame={onReplayFrame} />
       </div>
-      <div className="min-w-0 flex-1">{mainContent}</div>
+      <div className="dv-main min-w-0 flex-1">{mainContent}</div>
     </div>
   )
 }

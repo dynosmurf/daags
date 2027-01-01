@@ -7,7 +7,8 @@ import {
   eventTargets,
   requestLabel,
   usePlayback,
-  type Playback
+  type Playback,
+  type ReplayListener
 } from './Playback'
 import { EventList } from './EventList'
 import styles from './viewer.css?inline'
@@ -210,7 +211,13 @@ function TraceDetails({ playback }: { playback: Playback }) {
   )
 }
 
-export function StateGraph({ initialNode }: { initialNode?: string } = {}) {
+export function StateGraph({
+  initialNode,
+  onReplayFrame
+}: {
+  initialNode?: string
+  onReplayFrame?: ReplayListener
+} = {}) {
   const playback = usePlayback()
   const { events, frame, index, live } = playback
   const [pinned, setPinned] = useState<string | null>(initialNode ?? null)
@@ -240,7 +247,7 @@ export function StateGraph({ initialNode }: { initialNode?: string } = {}) {
           selected={pinned}
           select={(key) => setPinned(key === pinned ? null : key)}
         />
-        <Controls playback={playback} />
+        <Controls playback={playback} onReplayFrame={onReplayFrame} />
         <div className="dv-inspector">
           <EventList playback={playback} />
           <section className="dv-details">

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Bookmark, ChevronsUpDown, PenSquare, Search, X } from 'lucide-react'
-import { useEntity } from '@daags/hooks'
+import { useEntity, useReplayFrame } from '@daags/hooks'
 import { inbox, savedMessages } from './state'
 import { Avatar, ChatAvatar } from './Avatar'
 import { IconButton, Timestamp } from './ui'
@@ -26,6 +26,7 @@ function summary(chat: Chat, me: string) {
 const filters = ['All', 'Unread', 'Groups', 'Saved'] as const
 export function Inbox({ me, active, open }: Props) {
   const chats = useEntity(inbox) ?? []
+  const replaying = !!useReplayFrame()
   const saved = useEntity(savedMessages) ?? []
   const [tab, setTab] = useState<(typeof filters)[number]>('All')
   const [modal, setModal] = useState<'compose' | 'settings' | null>(null)
@@ -36,6 +37,9 @@ export function Inbox({ me, active, open }: Props) {
   const bookmarks = tab === 'Saved'
 
   useEffect(() => {
+    if (replaying) {
+      return
+    }
     function shortcut(e: KeyboardEvent) {
       if (
         (e.metaKey || e.ctrlKey) &&
@@ -49,7 +53,7 @@ export function Inbox({ me, active, open }: Props) {
     }
     window.addEventListener('keydown', shortcut)
     return () => window.removeEventListener('keydown', shortcut)
-  }, [])
+  }, [replaying])
 
   function getRows() {
     if (bookmarks) {
@@ -64,7 +68,9 @@ export function Inbox({ me, active, open }: Props) {
     return chats
       .filter(
         ({ unread, chat }) =>
-          (tab !== 'Unread' || unread > 0) && (tab !== 'Groups' || chat.title)
+          (!replaying || chat.members.includes(me)) &&
+          (tab !== 'Unread' || unread > 0) &&
+          (tab !== 'Groups' || chat.title)
       )
       .map(({ chat, unread }) => ({
         chat,

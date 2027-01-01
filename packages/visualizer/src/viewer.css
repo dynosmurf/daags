@@ -329,6 +329,47 @@
   padding: 10px 14px 12px;
   min-width: 0;
 }
+.dv-app-replay {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 6px;
+  color: var(--dv-muted);
+  font-size: 12px;
+}
+.dv-app-replay button {
+  flex-shrink: 0;
+  padding: 5px 8px;
+  gap: 6px;
+  color: var(--dv-ink);
+  font-weight: 650;
+  border-radius: 7px;
+  border: 1px solid var(--dv-rule);
+}
+.dv-app-replay button:hover {
+  background: #edf2f6;
+}
+.dv-app-replay button[aria-pressed='true'] {
+  color: var(--dv-teal);
+  background: var(--dv-mint);
+  border-color: currentColor;
+}
+.dv-app-replay svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+}
+.dv-app-replay [role='status'] {
+  text-align: right;
+}
+.dv-app-replay[data-preview='true'] [role='status'] {
+  color: var(--dv-teal);
+  font-weight: 600;
+}
 .dv-readout {
   gap: 9px;
 }
@@ -819,4 +860,64 @@
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
+}
+
+@container daags (max-width: 370px) or (max-height: 490px) {
+  .dv-app-replay {
+    font-size: 11px;
+    margin-bottom: 2px;
+  }
+  .dv-app-replay button {
+    padding: 3px 5px;
+    gap: 4px;
+  }
+}
+@container daags (max-height: 420px) and (max-width: 649px) {
+  .dv-workspace:has(.dv-app-replay) {
+    grid-template-rows: 35% auto minmax(0, 1fr);
+  }
+}
+@container daags (max-height: 360px) and (max-width: 649px) {
+  .dv-workspace:has(.dv-app-replay) {
+    grid-template-rows: 30% auto minmax(0, 1fr);
+  }
+  .dv-graph {
+    flex-direction: row-reverse;
+  }
+  .dv-key {
+    display: flex;
+    padding: 2px 4px;
+  }
+  .dv-key > span {
+    display: none;
+  }
+  .dv-zoom {
+    flex-direction: column;
+  }
+  .dv-zoom button {
+    height: 25px;
+  }
+}
+@media (max-width: 1023px) {
+  .dv-layout:has(> .dv-main [data-daags-replay]) {
+    height: 100dvh;
+  }
+  .dv-layout:has(> .dv-main [data-daags-replay]) .dv-main {
+    min-height: 0;
+    overflow: auto;
+  }
+  .dv-layout:has(> .dv-main [data-daags-replay]) .daags-viewer {
+    height: 67dvh;
+  }
+}
+@media (max-width: 1023px) and (min-width: 520px) and (max-height: 540px) {
+  .dv-layout:has(> .dv-main [data-daags-replay]) {
+    flex-direction: row;
+  }
+  .dv-layout:has(> .dv-main [data-daags-replay]) .dv-sidebar {
+    min-width: max(52%, 316px);
+  }
+  .dv-layout:has(> .dv-main [data-daags-replay]) .daags-viewer {
+    height: 100dvh;
+  }
 }
