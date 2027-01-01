@@ -29,10 +29,10 @@ jobs:
           cache: 'pnpm'
 
       - name: Install dependencies
-        run: pnpm install
+        run: pnpm install --frozen-lockfile
 
       - name: Check formatting
-        run: pnpm format
+        run: pnpm exec prettier --check .
 
       - name: Check lint
         run: pnpm lint
@@ -40,5 +40,11 @@ jobs:
       - name: Check types
         run: pnpm typecheck
 
+      - name: Test
+        run: pnpm test
+
       - name: Build
         run: pnpm build
+
+      - name: Check packed consumers
+        run: pnpm test:packages
