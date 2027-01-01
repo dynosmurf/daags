@@ -6,8 +6,11 @@
   "module": "./dist/daags-core.es.js",
   "types": "./dist/index.d.ts",
   "exports": {
-    "types": "./dist/index.d.cts",
-    "node": "./dist/daags-core.cjs",
+    "node": {
+      "types": "./dist/index.d.cts",
+      "default": "./dist/daags-core.cjs"
+    },
+    "types": "./dist/index.d.ts",
     "default": "./dist/daags-core.es.js"
   },
   "scripts": {

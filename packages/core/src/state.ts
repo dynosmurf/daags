@@ -382,7 +382,7 @@ export class Entity<
     handleListenerErrors(errors)
   }
 
-  public getParents() {
+  public getParents(): EntityDeps {
     return [...this.parents]
   }
 

@@ -95,6 +95,9 @@ try {
     const useValue = (): number | null => useEntity(n)
     const useCjs = (): number | null => read(n)
     const useEsm = (): number | null => useEntity(cjsNode)
+    const dynamic = new Entity('dynamic', [], () => 0)
+    dynamic.addParent(n)
+    dynamic.getParents()[0].getState()
   `
   )
   writeFileSync(
@@ -105,6 +108,13 @@ try {
     import { StateGraph } from '@daags/visualizer'
     export const cjsNode = new Entity('cjs', [], () => 1)
     export const read = useEntity
+  `
+  )
+  writeFileSync(
+    join(cwd, 'browser.mts'),
+    `
+    // @ts-expect-error The browser ESM bundle only exports named members.
+    import core from '@daags/core'
   `
   )
   run(process.execPath, ['consumer.cjs'])
@@ -124,7 +134,8 @@ try {
       '--moduleResolution',
       resolution,
       'consumer.mts',
-      'consumer.cts'
+      'consumer.cts',
+      ...(resolution === 'bundler' ? ['browser.mts'] : [])
     ])
   }
 } finally {
