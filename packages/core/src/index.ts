@@ -3,5 +3,6 @@ export type {
   EntityDeps,
   EntitySnapshot,
   HistoryEvent,
+  HistoryOrigin,
   NodeSnapshot
 } from './state'

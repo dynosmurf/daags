@@ -96,6 +96,13 @@ it('keeps a pending send with its author and chat after switching both', async (
   const { cause } = History.events[0]
   expect(cause.key).toBe('sendMessage')
   const chain = History.events.filter((event) => event.cause.id === cause.id)
+  const [started, finished] = chain.filter((event) => event.request)
+  expect(started).toMatchObject({
+    origin: 'request',
+    operation: { key: 'deliver', targets: ['outbox'] }
+  })
+  expect(finished.origin).toBe('response')
+  expect(finished.request).toBe(started.request)
   expect(chain).toEqual(
     expect.arrayContaining([
       expect.objectContaining({ entity: { key: 'outbox' }, derived: false }),
@@ -110,6 +117,7 @@ it('ignores blank sends and retries a failed message exactly once', async () => 
   config({ failNext: true })
   await send({ text: '   ' })
   expect(timeline.getState()).toHaveLength(count)
+  History.clear()
   const task = send({ text: 'Retry once', replyTo: 'weekend-3' })
   await vi.advanceTimersByTimeAsync(400)
   await task
@@ -127,6 +135,16 @@ it('ignores blank sends and retries a failed message exactly once', async () => 
     replyTo: 'weekend-3'
   })
   expect(timeline.getState()!.at(-1)!.delivery).toBeUndefined()
+  const attempts = History.events.filter((event) => event.request)
+  expect(attempts.map((event) => event.origin)).toEqual([
+    'request',
+    'error',
+    'request',
+    'response'
+  ])
+  expect(attempts[0].request).toBe(attempts[1].request)
+  expect(attempts[0].request?.id).not.toBe(attempts[2].request?.id)
+  expect(attempts[2].request).toBe(attempts[3].request)
 })
 
 it('stores reactions and bookmarks per message and profile', async () => {
@@ -203,6 +221,7 @@ it('simulates a single reply to a burst, removing the typing indicator', async (
   pick('leo')
   config({ replies: true })
   const count = timeline.getState()!.length
+  History.clear()
   const tasks = [send({ text: 'Hey Leo' }), send({ text: 'Hello again' })]
   await vi.advanceTimersByTimeAsync(400)
   await Promise.all(tasks)
@@ -212,6 +231,18 @@ it('simulates a single reply to a burst, removing the typing indicator', async (
   expect(typingName.getState()).toBeNull()
   expect(timeline.getState()).toHaveLength(count + 3)
   expect(timeline.getState()!.at(-1)!.author).toBe('leo')
+  const replies = History.events.filter(
+    (event) => event.cause.key === 'incomingMessage'
+  )
+  expect(replies.filter((event) => event.origin === 'push')).toHaveLength(1)
+  expect(replies[0].cause).toMatchObject({
+    type: 'push',
+    key: 'incomingMessage'
+  })
+  expect(replies.every((event) => event.cause === replies[0].cause)).toBe(true)
+  expect(replies).toContainEqual(
+    expect.objectContaining({ origin: 'derived', entity: { key: 'timeline' } })
+  )
 })
 
 it('serializes concurrent tab writes without duplicating a direct conversation', async () => {

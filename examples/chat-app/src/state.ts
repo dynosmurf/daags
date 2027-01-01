@@ -143,19 +143,27 @@ export const switchProfile = new Mutation(
   }
 )
 
-function publish(data: Workspace) {
+function publish(data: Workspace, source?: string) {
   // A slower read from another tab must not roll back a more recent local write.
   if (data.version > (current?.version ?? -1)) {
     current = data
-    workspace.refresh()
+    if (source) {
+      History.push(source, [workspace], () => workspace.refresh())
+    } else {
+      workspace.refresh()
+    }
   }
 }
 
-async function save(change: (data: Workspace) => void) {
-  const publishChange = History.bindCause(publish)
-  const data = await edit(change)
-  publishChange(data)
+function share(data: Workspace) {
+  publish(data)
   channel?.postMessage('changed')
+}
+
+async function save(change: (data: Workspace) => void) {
+  const publishChange = History.bindCause(share)
+  const data = await History.request('save', [workspace], () => edit(change))
+  publishChange(data)
 }
 
 function getChat(data: Workspace, id: string, user: string) {
@@ -231,18 +239,23 @@ const wait = (ms: number) =>
 
 // Only answer the latest message in a burst. An intervening human reply wins.
 async function simulateReply(chatId: string, sent: Message) {
-  const saveReply = History.bindCause(save)
-  const updateTyping = History.bindCause(() => typing.refresh())
+  const updateTyping = () =>
+    History.push('typing', [typing], () => typing.refresh())
   const chat = getChat(current!, chatId, sent.author)
   const sender = chat.members.find((id) => id !== sent.author)!
   responders.set(chatId, { sender, id: sent.id })
   updateTyping()
   try {
     await wait(1800)
-    if (!settings.replies || viewer.getState() !== sent.author) {
+    if (
+      !settings.replies ||
+      viewer.getState() !== sent.author ||
+      responders.get(chatId)?.id !== sent.id
+    ) {
       return
     }
-    await saveReply((data) => {
+    let added = false
+    const reply = await edit((data) => {
       const room = getChat(data, chatId, sender)
       if (room.messages.at(-1)?.id !== sent.id) {
         return
@@ -265,7 +278,13 @@ async function simulateReply(chatId: string, sent: Message) {
         at: Date.now(),
         text
       })
+      added = true
     })
+    // A human reply can win the race in storage before the tab notification.
+    publish(reply, added ? 'incomingMessage' : undefined)
+    if (added) {
+      channel?.postMessage('changed')
+    }
   } finally {
     if (responders.get(chatId)?.id === sent.id) {
       responders.delete(chatId)
@@ -275,8 +294,7 @@ async function simulateReply(chatId: string, sent: Message) {
 }
 
 async function deliver(item: Pending) {
-  const saveMessage = History.bindCause(save)
-  const reply = History.bindCause(simulateReply)
+  const publishMessage = History.bindCause(share)
   const updateOutbox = History.bindCause(() => outbox.refresh())
   const { chatId, message } = item
   const fail = settings.failNext
@@ -286,22 +304,25 @@ async function deliver(item: Pending) {
   }
   pending.set(message.id, item)
   updateOutbox()
-  await wait(400)
   try {
-    if (fail) {
-      throw new Error('Simulated connection failure')
-    }
-    await saveMessage((data) => {
-      const room = getChat(data, chatId, message.author)
-      if (!room.messages.some((m) => m.id === message.id)) {
-        // A late retry belongs after messages delivered in the meantime.
-        room.messages.push({ ...message, at: Date.now() })
+    const result = await History.request('deliver', [outbox], async () => {
+      await wait(400)
+      if (fail) {
+        throw new Error('Simulated connection failure')
       }
+      return edit((data) => {
+        const room = getChat(data, chatId, message.author)
+        if (!room.messages.some((m) => m.id === message.id)) {
+          // A late retry belongs after messages delivered in the meantime.
+          room.messages.push({ ...message, at: Date.now() })
+        }
+      })
     })
+    publishMessage(result)
     pending.delete(message.id)
     if (settings.replies) {
       // A failed simulated reply must never mark a committed send as failed.
-      reply(chatId, message).catch(() => {})
+      simulateReply(chatId, message).catch(() => {})
     }
   } catch {
     item.failed = true
@@ -353,9 +374,11 @@ export const resolveSend = new Mutation(
 // Pass invalidations across tabs. Messages and attachments stay in IndexedDB.
 export function connect() {
   const pop = () => roomId.refresh()
-  const reload = () =>
+  const reload = (event: Event) =>
     load()
-      .then(publish)
+      .then((data) =>
+        publish(data, event.type === 'message' ? 'otherTab' : undefined)
+      )
       .catch(() => workspace.refresh())
   window.addEventListener('popstate', pop)
   window.addEventListener('focus', reload)

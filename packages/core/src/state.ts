@@ -25,13 +25,25 @@ export interface NodeSnapshot extends EntitySnapshot<unknown> {
 type Snapshot = Record<string, NodeSnapshot>
 type Cause = {
   id: number
-  type: 'mutation' | 'refresh' | 'mount' | 'unmount'
+  type: 'mutation' | 'refresh' | 'mount' | 'unmount' | 'request' | 'push'
   key: string
 }
-type Trace = { cause: Cause; derived: boolean }
+export type HistoryOrigin =
+  | 'mutation'
+  | 'direct'
+  | 'request'
+  | 'response'
+  | 'push'
+  | 'derived'
+  | 'error'
+type RequestInfo = { id: number; startedAt: number }
+type Operation = { key: string; targets: string[] }
+type Trace = { cause: Cause; derived: boolean; request?: RequestInfo }
 export type HistoryEvent = Trace & {
   id: number
   timestamp: number
+  origin: HistoryOrigin
+  durationMs?: number
   tick: number
   hasSnapshot: boolean
   snapshot: Snapshot
@@ -40,6 +52,11 @@ export type HistoryEvent = Trace & {
         type: 'mutation'
         mutation: { key: string; deps: string[] }
         args: unknown[]
+      }
+    | {
+        type: 'operation'
+        operation: Operation
+        message?: string
       }
     | {
         type: 'mount' | 'unmount' | 'get' | 'change' | 'error'
@@ -55,7 +72,23 @@ let trackedNodes: Map<string, NodeSnapshot> | undefined
 // A clock tick can contain multiple unrelated actions. Carry just their
 // identity through the queue, never a reference to an earlier snapshot.
 let causeId = 0
+let requestId = 0
 let currentCause: Cause | undefined
+
+function newRequest(): RequestInfo {
+  return { id: ++requestId, startedAt: Date.now() }
+}
+
+// Keep a short explanation of a failed write without retaining its error
+// object, response or stack. An opaque rejection must still reach the caller.
+function failureMessage(error: unknown) {
+  try {
+    const message = Object.getOwnPropertyDescriptor(error, 'message')?.value
+    return typeof message === 'string' ? message.slice(0, 256) : undefined
+  } catch {
+    return undefined
+  }
+}
 
 function newCause(type: Cause['type'], key: string): Cause {
   return { id: ++causeId, type, key }
@@ -165,6 +198,56 @@ export class History {
     return (...args: A) => withCause(cause, () => callback(...args))
   }
 
+  // Record an external delivery as its own action, even when it arrives
+  // while a mutation is still in flight. Never retain the incoming payload.
+  public static push<R>(
+    key: string,
+    targets: readonly AnyEntity[],
+    apply: () => R
+  ) {
+    const cause = newCause('push', key)
+    const operation = { key, targets: targets.map((node) => node.key) }
+    History.operation('push', operation, { cause, derived: false })
+    return Entity.batch(() => withCause(cause, apply))
+  }
+
+  // Explicitly trace work outside entity evaluation (e.g. an HTTP write).
+  // The request ID pairs individual attempts within the same action.
+  public static async request<R>(
+    key: string,
+    targets: readonly AnyEntity[],
+    run: () => Promise<R>
+  ): Promise<R> {
+    const cause = currentCause ?? newCause('request', key)
+    const trace = { cause, derived: false, request: newRequest() }
+    const operation = { key, targets: targets.map((node) => node.key) }
+    History.operation('request', operation, trace)
+    try {
+      const result = await withCause(cause, run)
+      History.operation('response', operation, trace)
+      return result
+    } catch (error) {
+      History.operation('error', operation, trace, error)
+      throw error
+    }
+  }
+
+  private static operation(
+    origin: 'request' | 'response' | 'error' | 'push',
+    operation: Operation,
+    trace: Trace,
+    error?: unknown
+  ) {
+    if (History.limit) {
+      History.append({
+        ...History.frame(origin, trace),
+        type: 'operation',
+        operation,
+        ...(origin === 'error' ? { message: failureMessage(error) } : {})
+      })
+    }
+  }
+
   // Only the inspector needs a graph snapshot. Unchanged nodes share their
   // committed value and metadata across frames. Never clone a live graph.
   public static capture(): Snapshot {
@@ -207,10 +290,19 @@ export class History {
     History.emit()
   }
 
-  private static frame() {
+  private static frame(origin: HistoryOrigin, trace: Trace) {
+    const timestamp =
+      origin === 'request' && trace.request
+        ? trace.request.startedAt
+        : Date.now()
     return {
+      ...trace,
+      origin,
       id: ++History.sequence,
-      timestamp: Date.now(),
+      timestamp,
+      ...(trace.request && origin !== 'request'
+        ? { durationMs: Math.max(0, timestamp - trace.request.startedAt) }
+        : {}),
       tick: History.tick,
       hasSnapshot: !!trackedNodes,
       snapshot: trackedNodes ? Object.fromEntries(trackedNodes) : {}
@@ -231,9 +323,14 @@ export class History {
       return
     }
     updateInspection(entity)
+    let origin: HistoryOrigin = trace.derived ? 'derived' : 'direct'
+    if (type === 'error') {
+      origin = 'error'
+    } else if (trace.request) {
+      origin = type === 'get' ? 'request' : 'response'
+    }
     History.append({
-      ...History.frame(),
-      ...trace,
+      ...History.frame(origin, trace),
       type,
       async,
       entity: { key: entity.key }
@@ -247,9 +344,7 @@ export class History {
     const cause = newCause('mutation', mutation.key)
     if (History.limit) {
       History.append({
-        ...History.frame(),
-        cause,
-        derived: false,
+        ...History.frame('mutation', { cause, derived: false }),
         type: 'mutation',
         mutation: { key: mutation.key, deps: Object.keys(mutation.deps) },
         args: args.map((arg) => captureArgument(arg))
@@ -682,15 +777,22 @@ export class Entity<
         // Always observe rejections, even if the calculation released its own
         // last mount before returning. Only the current activation can publish.
         const promise = Promise.resolve(result)
+        const attempt = { ...trace, request: newRequest() }
         promise
           .then(
-            (value) => this.settle(generation, trace, { value }),
-            (error) => this.settle(generation, trace, { error })
+            (value) => this.settle(generation, attempt, { value }),
+            (error) => this.settle(generation, attempt, { error })
           )
           .catch(reportObserverError)
         if (generation === this.generation) {
           this.pendingPromise = promise
-          this.publish(trace, 'pending')
+          if (this.snapshot.status === 'pending') {
+            // A restart or a previously blocked child can start a request
+            // without changing node status or notifying entity listeners.
+            History.record(this, 'get', false, attempt)
+          } else {
+            this.publish(attempt, 'pending')
+          }
         }
       } else if (generation === this.generation) {
         this.commit(trace, result)

@@ -174,10 +174,17 @@ async function writeEvent(
   requests[token] = { status: 'pending', id, calendarId }
   reportRequests()
   try {
-    const response = await fetch(url, options)
-    if (!response.ok) {
-      throw new Error('Write failed (' + response.status + ')')
-    }
+    const response = await History.request(
+      options.method + ' events',
+      [eventAPI],
+      async () => {
+        const result = await fetch(url, options)
+        if (!result.ok) {
+          throw new Error('Write failed (' + result.status + ')')
+        }
+        return result
+      }
+    )
     revision++
     refreshEvents()
     return response

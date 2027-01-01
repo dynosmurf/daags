@@ -1,7 +1,14 @@
 import { History, type NodeSnapshot } from '@daags/core'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Graph } from './Graph'
-import { Controls, usePlayback } from './Playback'
+import {
+  Controls,
+  eventKey,
+  eventTargets,
+  requestLabel,
+  usePlayback,
+  type Playback
+} from './Playback'
 import { EventList } from './EventList'
 import styles from './viewer.css?inline'
 
@@ -164,6 +171,45 @@ function NodeDetails({
   )
 }
 
+function TraceDetails({ playback }: { playback: Playback }) {
+  const { events, frame } = playback
+  if (!frame || (!frame.request && frame.type !== 'operation')) {
+    return null
+  }
+  const id = frame.request?.id
+  const pair =
+    id && events.find((event) => event !== frame && event.request?.id === id)
+  const target =
+    frame.type === 'operation' ? frame.operation.targets.join(', ') : ''
+  return (
+    <div className="dv-trace" data-kind={frame.origin}>
+      <strong>
+        {frame.origin[0].toUpperCase() + frame.origin.slice(1)}{' '}
+        {requestLabel(frame)}
+      </strong>
+      <span>
+        {eventKey(frame)}
+        {target && ' → ' + target}
+      </span>
+      {pair && (
+        <button type="button" onClick={() => playback.seek(pair)}>
+          Go to {pair.origin}
+        </button>
+      )}
+      {frame.type === 'operation' && frame.message && (
+        <p className="dv-error">{frame.message}</p>
+      )}
+      {frame.request && !pair && (
+        <span className="dv-meta">
+          {frame.origin === 'request'
+            ? 'No outcome recorded'
+            : 'Request outside history'}
+        </span>
+      )}
+    </div>
+  )
+}
+
 export function StateGraph({ initialNode }: { initialNode?: string } = {}) {
   const playback = usePlayback()
   const { events, frame, index, live } = playback
@@ -171,10 +217,13 @@ export function StateGraph({ initialNode }: { initialNode?: string } = {}) {
   const state = live || !frame ? History.capture() : frame.snapshot
   const mutation = frame?.type === 'mutation' ? frame : null
   const focus =
-    pinned ?? (frame && frame.type !== 'mutation' ? frame.entity.key : null)
+    pinned ?? (frame && !mutation ? eventTargets(frame)[0] ?? null : null)
   const node =
     focus !== null && Object.hasOwn(state, focus) ? state[focus] : null
   const heading = node ? 'Node Details' : 'Details'
+  const detailKey = frame?.request
+    ? 'request-' + frame.request.id
+    : mutation?.id ?? (frame?.type === 'operation' ? frame.id : node?.key)
   const previous = events[index - 1]?.snapshot
   const before =
     node && previous && Object.hasOwn(previous, node.key)
@@ -211,11 +260,12 @@ export function StateGraph({ initialNode }: { initialNode?: string } = {}) {
             </div>
             <div
               className="dv-content"
-              key={mutation?.id ?? node?.key}
+              key={detailKey}
               role="region"
               aria-label={mutation ? 'Mutation details' : 'Node details'}
               tabIndex={0}
             >
+              <TraceDetails playback={playback} />
               {mutation && (
                 <>
                   <strong className="dv-node-name">
@@ -236,7 +286,7 @@ export function StateGraph({ initialNode }: { initialNode?: string } = {}) {
                   />
                 </>
               )}
-              {!node && !mutation && (
+              {!node && !mutation && frame?.type !== 'operation' && (
                 <p className="dv-empty">
                   {pinned === null
                     ? 'Select a node to inspect it.'

@@ -109,11 +109,20 @@ it('uses the event calendar in the PUT path and clears state on network failure'
       expect.objectContaining({ method: 'PUT' })
     )
     expect(eventAPI.getState()?.updateRequests).toEqual({})
-    expect(History.events.map((event) => event.type)).toEqual([
+    expect(History.events.map((event) => event.origin)).toEqual([
       'mutation',
-      'change',
-      'change'
+      'request',
+      'direct',
+      'error',
+      'direct'
     ])
+    const [, started, , failed] = History.events
+    expect(started).toMatchObject({
+      operation: { key: 'PUT events', targets: ['eventAPI'] },
+      request: { id: expect.any(Number) }
+    })
+    expect(failed.request).toBe(started.request)
+    expect(failed.durationMs).toBeGreaterThanOrEqual(0)
     expect(
       History.events.every((event) => event.cause === History.events[0].cause)
     ).toBe(true)

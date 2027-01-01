@@ -6,6 +6,8 @@ import { StateGraph } from '../src'
 
 beforeEach(() => {
   vi.useFakeTimers()
+  // Happy DOM's performance clock runs independently of Vitest timers.
+  vi.spyOn(performance, 'now').mockImplementation(() => Date.now())
 })
 
 afterEach(() => {
@@ -14,6 +16,7 @@ afterEach(() => {
   History.limit = 100
   Entity.registered = Object.create(null)
   Mutation.registered = []
+  vi.restoreAllMocks()
   vi.useRealTimers()
 })
 
@@ -248,4 +251,115 @@ it('freezes the live frame and keeps emoji intact when comparing changes', () =>
   expect(document.querySelector('mark')?.textContent).toBe('🎉')
   click('Next frame')
   expect(document.querySelector('mark')?.textContent).toBe('🎈')
+})
+
+it('can use recorded gaps, pause partway and change speed during a long gap', () => {
+  render(<StateGraph />)
+  const mark = () => act(() => History.push('update', [], () => {}))
+  mark()
+  advance(400)
+  mark()
+  advance(4700)
+  mark()
+  click('Real time')
+  expect(button('Real time').getAttribute('aria-pressed')).toBe('true')
+  click('Play')
+  expect(screen.getByText('+400 ms')).toBeTruthy()
+  advance(130)
+  click('Pause')
+  advance(5000)
+  click('Play')
+  advance(269)
+  expect(position()).toBe('1')
+  advance(1)
+  expect(position()).toBe('2')
+  advance(700)
+  fireEvent.change(screen.getByRole('combobox'), { target: { value: '2' } })
+  advance(1000)
+  mark()
+  advance(999)
+  expect(position()).toBe('2')
+  advance(1)
+  expect(position()).toBe('3')
+  expect(button('Play')).toBeTruthy()
+  expect(History.events).toHaveLength(4)
+  // Time spent stopped at the old end must not consume the next gap.
+  advance(8000)
+  click('Play')
+  const [, , third, fourth] = History.events
+  const delay = (fourth.timestamp - third.timestamp) / 2
+  advance(delay - 1)
+  expect(position()).toBe('3')
+  advance(1)
+  expect(position()).toBe('4')
+})
+
+it('keeps simultaneous frames ordered and resets the clock on timing changes or seeks', () => {
+  counter()
+  click('Real time')
+  click('Play')
+  expect(position()).toBe('1')
+  advance(0)
+  expect(position()).toBe('2')
+  click('Real time')
+  advance(999)
+  expect(position()).toBe('2')
+  click('Next frame')
+  click('Play')
+  advance(999)
+  expect(position()).toBe('3')
+  advance(1)
+  expect(position()).toBe('4')
+})
+
+it('follows the matching request across pushes and out-of-order operations', async () => {
+  let value = 0
+  const messages = new Entity('messages', [], () => value)
+  messages.mount()
+  render(<StateGraph />)
+  let finish!: () => void
+  const slow = new Promise<void>((resolve) => {
+    finish = resolve
+  })
+  let task!: Promise<void>
+  act(() => {
+    task = History.request('send', [messages], () => slow)
+  })
+  expect(screen.getByText('No outcome recorded')).toBeTruthy()
+  advance(70)
+  act(() => {
+    History.push('reply', [messages], () => {
+      value++
+      messages.refresh()
+    })
+  })
+  await act(async () => {
+    await History.request('send', [messages], async () => 1)
+  })
+  advance(230)
+  await act(async () => {
+    finish()
+    await task
+  })
+  const trace = () => document.querySelector('.dv-trace')!
+  expect(trace().textContent).toContain('300 ms')
+  const id = History.events.at(-1)!.request!.id
+  expect(trace().textContent).toContain('Response #' + id)
+  click('Go to request')
+  expect(position()).toBe('1')
+  expect(trace().textContent).toContain('Request #' + id)
+  click('Go to response')
+  expect(position()).toBe('6')
+  click('push reply')
+  expect(trace().getAttribute('data-kind')).toBe('push')
+  expect(button('messages').getAttribute('data-active')).toBe('true')
+  expect(document.querySelector('pre')?.textContent).toBe('0')
+  click('Next frame')
+  expect(document.querySelector('pre')?.textContent).toBe('1')
+  act(() => {
+    History.limit = 1
+  })
+  expect(screen.getByText('Request outside history')).toBeTruthy()
+  expect(trace().textContent).toContain('300 ms')
+  expect(screen.queryByRole('button', { name: 'Go to request' })).toBeNull()
 })

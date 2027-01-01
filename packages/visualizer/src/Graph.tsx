@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { HistoryEvent } from '@daags/core'
 import * as d3 from 'd3'
 import * as d3dag from 'd3-dag'
-import type { Playback } from './Playback'
+import { eventTargets, type Playback } from './Playback'
 
 const line = d3.line().curve(d3.curveMonotoneY)
 const size = [80, 80] as const
@@ -70,15 +70,12 @@ export function Graph({ state, playback, selected, select }: Props) {
     [topology]
   )
 
-  const active =
-    frame && frame.type !== 'mutation'
-      ? [frame.entity.key]
-      : frame?.mutation.deps ?? []
+  const active = frame ? eventTargets(frame) : []
   const visited = new Map<string, string>()
   for (let i = 0; i < index; i++) {
     const event = events[i]
-    if (event.cause.id === frame?.cause.id && event.type !== 'mutation') {
-      visited.set(event.entity.key, event.derived ? 'derived' : 'direct')
+    if (event.cause.id === frame?.cause.id && 'entity' in event) {
+      visited.set(event.entity.key, event.origin)
     }
   }
 
@@ -105,7 +102,7 @@ export function Graph({ state, playback, selected, select }: Props) {
 
   const scale = zoom * 100 + '%'
   return (
-    <div className="dv-graph" data-kind={frame?.derived ? 'derived' : 'direct'}>
+    <div className="dv-graph" data-kind={frame?.origin ?? 'direct'}>
       <div className="dv-canvas" ref={viewport}>
         <svg
           aria-label="State graph dependencies"
@@ -117,7 +114,8 @@ export function Graph({ state, playback, selected, select }: Props) {
             <g id="links">
               {links.map(({ from, to, path, arrow }) => {
                 const flowing =
-                  frame?.type !== 'mutation' &&
+                  frame &&
+                  'entity' in frame &&
                   active.includes(to) &&
                   visited.has(from)
                 return (
@@ -173,9 +171,7 @@ export function Graph({ state, playback, selected, select }: Props) {
                       {key +
                         ' · ' +
                         status +
-                        (highlighted && frame?.type === 'mutation'
-                          ? ' · mutation input'
-                          : '')}
+                        (highlighted && frame ? ' · ' + frame.origin : '')}
                     </title>
                     {highlighted && (
                       <path
@@ -213,9 +209,13 @@ export function Graph({ state, playback, selected, select }: Props) {
         {!nodes.length && <p className="dv-empty">Waiting for nodes</p>}
       </div>
       <div className="dv-key">
-        <span data-kind="direct">Direct</span>
+        <span data-kind="mutation" title="Mutations and direct updates">
+          Mutation
+        </span>
+        <span data-kind="request">Request</span>
+        <span data-kind="response">Response</span>
+        <span data-kind="push">Push</span>
         <span data-kind="derived">Derived</span>
-        <span data-kind="pending">Pending</span>
         <span data-kind="error">Error</span>
         <div className="dv-zoom">
           <button

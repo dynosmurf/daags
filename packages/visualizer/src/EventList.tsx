@@ -1,6 +1,13 @@
 import type { HistoryEvent } from '@daags/core'
 import { useEffect, useId, useRef, useState } from 'react'
-import { CauseLabel, eventName, type Playback } from './Playback'
+import {
+  CauseLabel,
+  eventKey,
+  eventName,
+  eventType,
+  requestLabel,
+  type Playback
+} from './Playback'
 
 // Newest first, as in the flat list. The original index stays visible even
 // when two actions interleave and their frames appear in different groups.
@@ -24,11 +31,14 @@ function EventRow({ playback, index }: { playback: Playback; index: number }) {
   const row = useRef<HTMLButtonElement>(null)
   const description = useId()
   const label = eventName(event)
-  const key = event.type === 'mutation' ? event.mutation.key : event.entity.key
-  const type =
-    event.type !== 'mutation' && event.async
-      ? 'async ' + event.type
-      : event.type
+  const detail = event.request ? requestLabel(event) : eventType(event)
+  const title = [
+    label,
+    requestLabel(event),
+    event.cause.type + ' ' + event.cause.key
+  ]
+    .filter(Boolean)
+    .join(' · ')
 
   useEffect(() => {
     if (!active || !row.current) {
@@ -57,16 +67,17 @@ function EventRow({ playback, index }: { playback: Playback; index: number }) {
         ref={row}
         aria-current={active ? 'step' : undefined}
         aria-describedby={description}
-        title={label + ' · ' + event.cause.type + ' ' + event.cause.key}
+        title={title}
         onClick={() => playback.seek(event)}
       >
-        <span className="dv-event-type" data-type={event.type}>
-          {type}{' '}
-        </span>
-        <strong className="dv-truncate">{key}</strong>
+        <span className="dv-sr">{eventType(event)} </span>
+        <strong className="dv-truncate">{eventKey(event)}</strong>
       </button>
-      <span id={description}>
+      <span id={description} className="dv-event-info">
         <CauseLabel event={event} />
+        {detail !== event.origin && (
+          <span className="dv-truncate">{detail}</span>
+        )}
         <span className="dv-count">
           <span className="dv-sr"> Frame </span>
           {index + 1}
