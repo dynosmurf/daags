@@ -42,6 +42,57 @@ type HistoryEvent = {
     }
 )
 
+// Only keep a live index while an inspector is subscribed. A frame copies
+// the index and shares any summaries whose values and metadata didn't change.
+let trackedNodes: Map<string, NodeSnapshot> | undefined
+
+function updateInspection(node: AnyEntity) {
+  trackedNodes?.set(node.key, node.inspect())
+}
+
+// Collect data properties without running user accessors. Debugging must
+// never prevent the action, even for circular values or opaque proxies.
+function captureArgument(
+  value: unknown,
+  seen = new WeakMap<object, unknown>()
+): unknown {
+  if (typeof value === 'bigint') {
+    return String(value)
+  }
+  if (typeof value === 'function') {
+    return '[Function]'
+  }
+  if (!value || typeof value !== 'object') {
+    return value
+  }
+  if (seen.has(value)) {
+    return seen.get(value)
+  }
+  // Stop recursive references and reuse already captured shared objects.
+  seen.set(value, '[Circular]')
+  try {
+    if (value instanceof Date) {
+      return new Date(Date.prototype.getTime.call(value))
+    }
+    const copy = Array.isArray(value) ? [] : {}
+    for (const [key, descriptor] of Object.entries(
+      Object.getOwnPropertyDescriptors(value)
+    )) {
+      if (descriptor.enumerable && 'value' in descriptor) {
+        Object.defineProperty(copy, key, {
+          value: captureArgument(descriptor.value, seen),
+          enumerable: true
+        })
+      }
+    }
+    seen.set(value, copy)
+    return copy
+  } catch {
+    seen.set(value, '[Unavailable]')
+    return '[Unavailable]'
+  }
+}
+
 export class History {
   public static events: HistoryEvent[] = []
   public static eventEmitter = new EventTarget()
@@ -51,7 +102,6 @@ export class History {
   private static tickScheduled = false
   private static capacity = 100
   private static recorders = 0
-  private static snapshot: Snapshot = {}
 
   public static getRevision() {
     return History.revision
@@ -70,12 +120,8 @@ export class History {
     if (!Number.isSafeInteger(value) || value < 0) {
       throw new RangeError('Expected a non-negative history limit')
     }
-    if (!History.capacity && value && History.recorders) {
-      History.snapshot = History.capture()
-    } else if (!value) {
-      History.snapshot = {}
-    }
     History.capacity = value
+    History.syncRecording()
     History.events.splice(0, Math.max(0, History.events.length - value))
     History.emit()
   }
@@ -93,16 +139,22 @@ export class History {
     )
   }
 
-  public static subscribe(listener: () => void) {
-    if (History.recorders++ === 0 && History.limit) {
-      History.snapshot = History.capture()
+  private static syncRecording() {
+    if (History.limit && History.recorders) {
+      trackedNodes ??= new Map(Object.entries(History.capture()))
+    } else {
+      trackedNodes = undefined
     }
+  }
+
+  public static subscribe(listener: () => void) {
+    History.recorders++
+    History.syncRecording()
     History.eventEmitter.addEventListener('event', listener)
     return () => {
       History.eventEmitter.removeEventListener('event', listener)
-      if (--History.recorders === 0) {
-        History.snapshot = {}
-      }
+      History.recorders--
+      History.syncRecording()
     }
   }
 
@@ -126,8 +178,8 @@ export class History {
       id: ++History.sequence,
       timestamp: Date.now(),
       tick: History.tick,
-      hasSnapshot: History.recorders > 0,
-      snapshot: History.snapshot
+      hasSnapshot: !!trackedNodes,
+      snapshot: trackedNodes ? Object.fromEntries(trackedNodes) : {}
     }
   }
 
@@ -140,9 +192,7 @@ export class History {
       History.emit()
       return
     }
-    if (History.recorders) {
-      History.snapshot = { ...History.snapshot, [entity.key]: entity.inspect() }
-    }
+    updateInspection(entity)
     History.append({
       ...History.frame(),
       type,
@@ -160,7 +210,7 @@ export class History {
         ...History.frame(),
         type: 'mutation',
         mutation: { key: mutation.key, deps: Object.keys(mutation.deps) },
-        args: cloneDeep(args)
+        args: args.map((arg) => captureArgument(arg))
       })
     }
   }
@@ -281,11 +331,13 @@ export class Entity<
       parent.children.push(this)
     }
     Entity.registered[key] = this
+    updateInspection(this)
   }
 
   public onChange(listener: () => void, caller?: string) {
     this.listeners.push(listener)
     this.listenerCallers.push(caller)
+    updateInspection(this)
   }
 
   public cancelOnChange(listener: () => void) {
@@ -293,6 +345,7 @@ export class Entity<
     if (idx >= 0) {
       this.listeners.splice(idx, 1)
       this.listenerCallers.splice(idx, 1)
+      updateInspection(this)
     }
   }
 
@@ -337,6 +390,7 @@ export class Entity<
     }
     this.parents.push(parent)
     parent.children.push(this)
+    updateInspection(this)
   }
 
   public addChild(child: AnyEntity) {
@@ -404,6 +458,7 @@ export class Entity<
       this.ownFailure = null
       this.snapshot = { value: null, status: 'idle', error: null }
     }
+    updateInspection(this)
     if (first || !this.isMounted()) {
       for (const parent of this.parents) {
         parent.changeMount(delta, false)
@@ -483,9 +538,13 @@ export class Entity<
   private evaluate() {
     // Re-read direct inputs on every wakeup. This covers late attachment
     // and a blocked input settling without changing its value.
-    this.pendingParentCount = this.parents.filter(
+    const pending = this.parents.filter(
       (p) => p.snapshot.status === 'pending'
     ).length
+    if (pending !== this.pendingParentCount) {
+      this.pendingParentCount = pending
+      updateInspection(this)
+    }
     const failed = this.parents.find((p) => p.snapshot.status === 'error')
     if (failed || this.pendingParentCount) {
       if (this.pendingPromise) {

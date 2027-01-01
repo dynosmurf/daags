@@ -342,3 +342,84 @@ it('settles a failed async clone without leaving a pending child', async () => {
   await Promise.resolve()
   expect(field.getState()).toBe(1)
 })
+
+it('records data fields without reading accessors or blocking the action', () => {
+  const getter = vi.fn(() => {
+    throw new Error('not available')
+  })
+  const item = {
+    id: 17,
+    nested: Object.defineProperty({ name: 'before' }, 'detail', {
+      enumerable: true,
+      get: getter
+    })
+  }
+  const save = new Mutation('save', [], (_, arg: typeof item) => {
+    arg.nested.name = 'changed'
+    return arg.id
+  })
+  const run = save.getFn()
+  expect(run(item)).toBe(17)
+  expect(getter).not.toHaveBeenCalled()
+  const entry = History.events.at(-1)!
+  expect(entry.type === 'mutation' && entry.args).toEqual([
+    { id: 17, nested: { name: 'before' } }
+  ])
+  const stop = History.subscribe(() => {})
+  try {
+    expect(run(item)).toBe(17)
+    expect(getter).not.toHaveBeenCalled()
+    const opaque = new Proxy(item, {
+      ownKeys() {
+        throw new Error('opaque')
+      }
+    })
+    expect(run(opaque)).toBe(17)
+    const shared = { ...item, same: item.nested, self: {} }
+    shared.self = shared
+    expect(run(shared)).toBe(17)
+    const latest = History.events.at(-1)!
+    if (latest.type !== 'mutation') {
+      throw new Error('Missing mutation')
+    }
+    const copy = latest.args[0] as typeof shared
+    expect(copy.same).toBe(copy.nested)
+    expect(copy.self).toBe('[Circular]')
+  } finally {
+    stop()
+  }
+})
+
+it('records partial settlement and topology changes without rewriting older frames', async () => {
+  const first = deferred<number>()
+  const second = deferred<number>()
+  const a = new Entity('a', [], () => first.promise)
+  const b = new Entity('b', [], () => second.promise)
+  const pair = new Entity('pair', [a, b], () => true)
+  const mark = new Mutation('mark', [], () => {}).getFn()
+  const stop = History.subscribe(() => {})
+  try {
+    pair.mount()
+    mark()
+    const before = History.events.at(-1)!.snapshot
+    first.resolve(1)
+    await first.promise
+    mark()
+    const after = History.events.at(-1)!.snapshot
+    expect(before.pair.pendingParentCount).toBe(2)
+    expect(after.pair.pendingParentCount).toBe(1)
+    expect(after.b).toBe(before.b)
+    expect(after).toEqual(History.capture())
+    second.resolve(2)
+    await second.promise
+    pair.unmount()
+    expect(History.events.at(-3)!.snapshot.pair.mounts).toBe(0)
+    const late = new Entity('late', [], () => 3)
+    pair.addParent(late)
+    mark()
+    expect(History.events.at(-1)!.snapshot).toEqual(History.capture())
+    expect(before.pair.parents).toEqual(['a', 'b'])
+  } finally {
+    stop()
+  }
+})
