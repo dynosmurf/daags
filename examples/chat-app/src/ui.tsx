@@ -1,5 +1,5 @@
 import {
-  useEffect,
+  useLayoutEffect,
   useRef,
   type ButtonHTMLAttributes,
   type ReactNode
@@ -43,10 +43,34 @@ export function Modal({
   children: ReactNode
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
-  useEffect(() => {
+  const dismiss = useRef(close)
+  useLayoutEffect(() => {
+    dismiss.current = close
+  }, [close])
+
+  useLayoutEffect(() => {
     const element = dialog.current!
+    const trigger = document.activeElement
     element.showModal()
-    return () => element.close()
+
+    // The route listener can rerender the pane during popstate. Keep this
+    // listener attached until unmount so a hidden modal never blocks input.
+    const navigate = () => dismiss.current()
+    const checkPane = () => {
+      if (!element.getClientRects().length) {
+        dismiss.current()
+      }
+    }
+    window.addEventListener('popstate', navigate)
+    window.addEventListener('resize', checkPane)
+    return () => {
+      window.removeEventListener('popstate', navigate)
+      window.removeEventListener('resize', checkPane)
+      element.close()
+      if (trigger instanceof HTMLElement && trigger.isConnected) {
+        trigger.focus({ preventScroll: true })
+      }
+    }
   }, [])
   return (
     <dialog

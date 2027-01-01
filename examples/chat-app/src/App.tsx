@@ -15,9 +15,29 @@ import { Inbox } from './Inbox'
 import { Thread } from './Thread'
 import { IconButton } from './ui'
 
-const StateGraph = lazy(async () => ({
-  default: (await import('@daags/visualizer')).StateGraph
-}))
+function GraphUnavailable() {
+  return (
+    <p className="empty" role="alert">
+      Could not load the state graph. You can close this panel and keep
+      chatting.
+    </p>
+  )
+}
+
+const StateGraph = lazy(async () => {
+  // Browsers can cache rejected module imports for the life of the page.
+  // Defer the first request while offline. An already loaded graph still works.
+  if (navigator.onLine === false) {
+    await new Promise<void>((resolve) => {
+      window.addEventListener('online', () => resolve(), { once: true })
+    })
+  }
+  try {
+    return { default: (await import('@daags/visualizer')).StateGraph }
+  } catch {
+    return { default: GraphUnavailable }
+  }
+})
 
 export function App() {
   useEffect(connect, [])
@@ -96,7 +116,15 @@ export function App() {
               onClick={() => setGraph(false)}
             />
           </header>
-          <Suspense fallback={<p className="empty">Opening graph…</p>}>
+          <Suspense
+            fallback={
+              <p className="empty" role="status">
+                {navigator.onLine === false
+                  ? 'The state graph will load when you reconnect.'
+                  : 'Opening graph…'}
+              </p>
+            }
+          >
             <StateGraph initialNode="timeline" />
           </Suspense>
         </section>

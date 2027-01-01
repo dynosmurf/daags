@@ -52,8 +52,10 @@ export function Thread({
   const [details, setDetails] = useState(false)
   const [error, setError] = useState('')
   const [search, setSearch] = useState<string | null>(null)
-  const [index, setIndex] = useState(0)
+  const [selection, setIndex] = useState(0)
   const [away, setAway] = useState(false)
+  const graphButton = useRef<HTMLButtonElement>(null)
+  const graphWasOpen = useRef(false)
   const input = useRef<HTMLTextAreaElement>(null)
   const log = useRef<HTMLDivElement>(null)
   const content = useRef<HTMLDivElement>(null)
@@ -62,14 +64,23 @@ export function Thread({
   const room = title(chat, me)
   const status = peer(chat, me).online ? 'Online' : 'Away'
   const count = chat.messages.length
+  const deliveredId = messages[count - 1]?.id
   const unseen = unread(chat, me)
   const term = search?.trim().toLowerCase()
   const matches = term
     ? messages.filter((m) => m.text.toLowerCase().includes(term))
     : []
+  const index = Math.min(selection, Math.max(0, matches.length - 1))
   const match = matches[index]?.id
   const lastId = last?.id
   const own = last?.author === me
+
+  useLayoutEffect(() => {
+    if (!graph && graphWasOpen.current) {
+      graphButton.current?.focus({ preventScroll: true })
+    }
+    graphWasOpen.current = graph
+  }, [graph])
 
   const update = useCallback(
     (next: Draft) => {
@@ -86,17 +97,28 @@ export function Thread({
     setAway(false)
   }
 
-  const locate = useCallback((id: string) => {
-    const node = document.getElementById('msg-' + id)
-    if (node) {
-      following.current = false
-      node.scrollIntoView({ block: 'center' })
-    }
-    node?.animate?.(
-      [{ backgroundColor: '#ffedb8' }, { backgroundColor: 'transparent' }],
-      { duration: 1500 }
-    )
+  const trackPosition = useCallback(() => {
+    const node = log.current!
+    following.current =
+      node.scrollHeight - node.scrollTop - node.clientHeight < 70
+    setAway(!following.current)
   }, [])
+
+  const locate = useCallback(
+    (id: string) => {
+      const node = document.getElementById('msg-' + id)
+      if (node) {
+        node.scrollIntoView({ block: 'center' })
+        // A jump that leaves scrollTop unchanged won't fire a scroll event.
+        trackPosition()
+      }
+      node?.animate?.(
+        [{ backgroundColor: '#ffedb8' }, { backgroundColor: 'transparent' }],
+        { duration: 1500 }
+      )
+    },
+    [trackPosition]
+  )
 
   useLayoutEffect(() => {
     if (following.current || own) {
@@ -133,30 +155,43 @@ export function Thread({
   }, [match, locate])
 
   useEffect(() => {
-    if (!unseen) {
+    const viewport = log.current
+    const tail = deliveredId && document.getElementById('msg-' + deliveredId)
+    if (!unseen || !viewport || !tail) {
       return
     }
+    let saving = false
     const mark = () => {
-      if (!document.hidden && log.current?.getClientRects().length) {
-        receipt(chat.id, count).catch(() =>
-          setError('Could not save read status.')
-        )
+      if (saving || document.hidden || !viewport.clientHeight) {
+        return
       }
+      // A visible log can be scrolled back. Only acknowledge messages once
+      // the end of the last delivered row (before the outbox) is in view.
+      const bounds = viewport.getBoundingClientRect()
+      const { bottom } = tail.getBoundingClientRect()
+      if (bottom <= bounds.top || bottom > bounds.bottom + 1) {
+        return
+      }
+      saving = true
+      receipt(chat.id, count).catch(() => {
+        saving = false
+        setError('Could not save read status.')
+      })
     }
     const visible =
       typeof ResizeObserver !== 'undefined' ? new ResizeObserver(mark) : null
-    if (visible) {
-      visible.observe(log.current!)
-    } else {
-      mark()
-    }
+    visible?.observe(viewport)
+    visible?.observe(content.current!)
+    viewport.addEventListener('scroll', mark)
     document.addEventListener('visibilitychange', mark)
+    mark()
 
     return () => {
+      viewport.removeEventListener('scroll', mark)
       document.removeEventListener('visibilitychange', mark)
       visible?.disconnect()
     }
-  }, [chat.id, count, unseen, receipt, jump, graph])
+  }, [chat.id, count, deliveredId, unseen, receipt])
 
   const reply = useCallback(
     (id: string) => {
@@ -197,6 +232,7 @@ export function Thread({
           onClick={() => setDetails(true)}
         />
         <button
+          ref={graphButton}
           className="graph-button"
           onClick={toggleGraph}
           aria-label="State graph"
@@ -263,12 +299,7 @@ export function Thread({
           tabIndex={0}
           aria-label="Messages"
           ref={log}
-          onScroll={(e) => {
-            const node = e.currentTarget
-            following.current =
-              node.scrollHeight - node.scrollTop - node.clientHeight < 70
-            setAway(!following.current)
-          }}
+          onScroll={trackPosition}
         >
           <div ref={content} className="message-list">
             <MessageList

@@ -61,6 +61,13 @@ const emoji = [
   '🏕️'
 ]
 
+function fitDraft(field: HTMLTextAreaElement) {
+  if (field.clientWidth) {
+    field.style.height = 'auto'
+    field.style.height = field.scrollHeight + 'px'
+  }
+}
+
 export function Composer({ draft, update, quote, input }: Props) {
   const send = useMutation(sendMessage)
   const upload = useRef<HTMLInputElement>(null)
@@ -70,10 +77,30 @@ export function Composer({ draft, update, quote, input }: Props) {
   const valid = Boolean(draft.text.trim() || draft.image)
 
   useLayoutEffect(() => {
-    const field = input.current!
-    field.style.height = 'auto'
-    field.style.height = field.scrollHeight + 'px'
+    fitDraft(input.current!)
   }, [draft.text, input])
+
+  useLayoutEffect(() => {
+    if (typeof ResizeObserver === 'undefined') {
+      return
+    }
+    // The default room can mount behind the phone inbox with zero width.
+    const field = input.current!
+    let width = field.clientWidth
+    let frame: number
+    const resize = new ResizeObserver(() => {
+      if (width !== field.clientWidth) {
+        width = field.clientWidth
+        cancelAnimationFrame(frame)
+        frame = requestAnimationFrame(() => fitDraft(field))
+      }
+    })
+    resize.observe(field)
+    return () => {
+      resize.disconnect()
+      cancelAnimationFrame(frame)
+    }
+  }, [input])
 
   useEffect(() => {
     if (!show) {

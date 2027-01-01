@@ -752,6 +752,7 @@ button .lucide {
   padding: 9px 4px;
   color: #142f29;
   line-height: 22px;
+  min-height: 40px;
   max-height: min(23vh, 160px);
 }
 .composer-row .icon-btn {
