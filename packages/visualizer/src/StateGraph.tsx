@@ -101,7 +101,10 @@ export function StateGraph() {
   const arrowLen = Math.sqrt((4 * arrowSize) / Math.sqrt(3))
   const arrow = d3.symbol().type(d3.symbolTriangle).size(arrowSize)
 
-  const activeEntity = activeNode && state[activeNode]
+  const activeEntity =
+    activeNode !== null && Object.hasOwn(state, activeNode)
+      ? state[activeNode]
+      : null
   // State changes should not invoke the graph layout solver again.
   const topology = JSON.stringify(
     Object.values(state).map(({ key, parents }) => ({

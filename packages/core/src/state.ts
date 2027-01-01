@@ -265,14 +265,9 @@ export class Mutation<
   }
 }
 
-function notify(listeners: (() => void)[], errors: unknown[]) {
-  for (const listener of [...listeners]) {
-    try {
-      listener()
-    } catch (error) {
-      errors.push(error)
-    }
-  }
+// Promises created by an iframe or another realm have a different constructor.
+function isPromiseLike<T>(value: T | PromiseLike<T>): value is PromiseLike<T> {
+  return typeof (value as PromiseLike<T> | null)?.then === 'function'
 }
 
 function reportObserverError(error: unknown) {
@@ -378,9 +373,24 @@ export class Entity<
     }
   }
 
+  private notify(listeners: (() => void)[], errors: unknown[]) {
+    const generation = this.generation
+    for (const listener of [...listeners]) {
+      // A previous listener can release and even remount this same node.
+      if (generation !== this.generation) {
+        break
+      }
+      try {
+        listener()
+      } catch (error) {
+        errors.push(error)
+      }
+    }
+  }
+
   public notifyListeners() {
     const errors: unknown[] = []
-    notify(this.listeners, errors)
+    this.notify(this.listeners, errors)
     handleListenerErrors(errors)
   }
 
@@ -512,7 +522,7 @@ export class Entity<
       // A failed observer must not replace an action error or lose an
       // in-flight write and leave its rejection without a caller.
       if (errors.length) {
-        handleListenerErrors(errors, !completed || result instanceof Promise)
+        handleListenerErrors(errors, !completed || isPromiseLike(result))
       }
     }
   }
@@ -526,7 +536,7 @@ export class Entity<
       // The live queue also includes setup triggered by other mount observers.
       for (const [node, type] of Entity.mountEvents) {
         History.record(node, type)
-        notify(node.mountListeners, errors)
+        node.notify(node.mountListeners, errors)
       }
       Entity.mountEvents.length = 0
       const visited = new Set<AnyEntity>()
@@ -549,7 +559,9 @@ export class Entity<
       }
       for (const node of Entity.changed) {
         Entity.changed.delete(node)
-        notify(node.listeners, errors)
+        if (node.isMounted()) {
+          node.notify(node.listeners, errors)
+        }
       }
     }
   }
@@ -605,20 +617,27 @@ export class Entity<
     this.pendingPromise = null
     try {
       const result = this.valueFn()
-      if (result instanceof Promise) {
-        this.pendingPromise = result
-        this.publish('pending')
-        result
+      if (isPromiseLike(result)) {
+        // Always observe rejections, even if the calculation released its own
+        // last mount before returning. Only the current activation can publish.
+        const promise = Promise.resolve(result)
+        promise
           .then(
             (value) => this.settle(generation, { value }),
             (error) => this.settle(generation, { error })
           )
           .catch(reportObserverError)
-      } else {
+        if (generation === this.generation) {
+          this.pendingPromise = promise
+          this.publish('pending')
+        }
+      } else if (generation === this.generation) {
         this.commit(result)
       }
     } catch (error) {
-      this.fail(error)
+      if (generation === this.generation) {
+        this.fail(error)
+      }
     }
   }
 

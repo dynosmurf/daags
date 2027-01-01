@@ -1,3 +1,4 @@
+import { runInNewContext } from 'node:vm'
 import { afterEach, expect, it, vi } from 'vitest'
 import { Entity, History, Mutation } from '../src'
 
@@ -8,10 +9,10 @@ afterEach(() => {
   History.clear()
 })
 
-function deferred<T>() {
+function deferred<T>(PromiseType = Promise) {
   let resolve!: (value: T) => void
   let reject!: (error: Error) => void
-  const promise = new Promise<T>((ok, fail) => {
+  const promise = new PromiseType<T>((ok, fail) => {
     resolve = ok
     reject = fail
   })
@@ -438,41 +439,46 @@ it('runs setup for a nested mount before reading its initial value', () => {
   expect(seen).toEqual([42])
 })
 
-it('preserves a mutation failure when its observer also throws', async () => {
-  let value = 0
-  const node = new Entity('node', [], () => value)
-  node.mount()
-  const observerError = new Error('observer')
-  node.onChange(() => {
-    throw observerError
-  })
-  const report = vi.fn()
-  vi.stubGlobal('reportError', report)
-  const failure = new Error('write failed')
-  const write = deferred<number>()
-  const save = new Mutation('save', [node], () => {
-    value++
-    node.refresh()
-    return write.promise
-  })
-  try {
-    const result = save.getFn()()
-    expect(result).toBe(write.promise)
-    write.reject(failure)
-    await expect(result).rejects.toBe(failure)
-    expect(report).toHaveBeenCalledWith(observerError)
-    expect(() =>
-      Entity.batch(() => {
-        value++
-        node.refresh()
-        throw failure
-      })
-    ).toThrow(failure)
-    expect(report).toHaveBeenCalledTimes(2)
-  } finally {
-    vi.unstubAllGlobals()
+const OtherPromise = runInNewContext('Promise') as PromiseConstructor
+
+it.each([Promise, OtherPromise])(
+  'preserves mutation failures when an observer throws (realm %#)',
+  async (PromiseType) => {
+    let value = 0
+    const node = new Entity('node', [], () => value)
+    node.mount()
+    const observerError = new Error('observer')
+    node.onChange(() => {
+      throw observerError
+    })
+    const report = vi.fn()
+    vi.stubGlobal('reportError', report)
+    const failure = new Error('write failed')
+    const write = deferred<number>(PromiseType)
+    const save = new Mutation('save', [node], () => {
+      value++
+      node.refresh()
+      return write.promise
+    })
+    try {
+      const result = save.getFn()()
+      expect(result).toBe(write.promise)
+      write.reject(failure)
+      await expect(result).rejects.toBe(failure)
+      expect(report).toHaveBeenCalledWith(observerError)
+      expect(() =>
+        Entity.batch(() => {
+          value++
+          node.refresh()
+          throw failure
+        })
+      ).toThrow(failure)
+      expect(report).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.unstubAllGlobals()
+    }
   }
-})
+)
 
 it('skips a released child even if history removed it mid-traversal', async () => {
   let value = 1
@@ -496,23 +502,27 @@ it('skips a released child even if history removed it mid-traversal', async () =
   expect(child.pendingPromise).toBeNull()
 })
 
-it('drops stale notifications when a listener reactivates a child', () => {
-  let value = 1
-  const source = new Entity('source', [], () => value)
-  const child = new Entity('child', [source], () => 2 * source.getState()!)
-  child.mount()
-  const reset = () => {
-    source.cancelOnChange(reset)
-    child.unmount()
+it.each(['source', 'child'])(
+  'drops stale notifications when a %s listener reactivates the child',
+  (key) => {
+    let value = 1
+    const source = new Entity('source', [], () => value)
+    const child = new Entity('child', [source], () => 2 * source.getState()!)
     child.mount()
+    const trigger = key === 'source' ? source : child
+    const reset = () => {
+      trigger.cancelOnChange(reset)
+      child.unmount()
+      child.mount()
+    }
+    const seen: (number | null)[] = []
+    trigger.onChange(reset)
+    child.onChange(() => seen.push(child.getState()))
+    value++
+    source.refresh()
+    expect(seen).toEqual([4])
   }
-  const seen: (number | null)[] = []
-  child.onChange(() => seen.push(child.getState()))
-  source.onChange(reset)
-  value++
-  source.refresh()
-  expect(seen).toEqual([4])
-})
+)
 
 it('records a repeated date by value without labeling it as a cycle', () => {
   const time = new Date(2026, 8, 1)
@@ -526,4 +536,32 @@ it('records a repeated date by value without labeling it as a cycle', () => {
   expect(entry.type === 'mutation' && entry.args).toEqual([
     { from: time, to: time }
   ])
+})
+
+it('settles a query from another realm and ignores work that releases itself', async () => {
+  const request = deferred<number>(OtherPromise)
+  let release = false
+  const node = new Entity('node', [], () => {
+    if (release) {
+      node.unmount()
+    }
+    return request.promise
+  })
+  node.mount()
+  expect(node.getSnapshot().status).toBe('pending')
+  request.resolve(5)
+  await node.pendingPromise
+  expect(node.getState()).toBe(5)
+  const notify = vi.fn()
+  node.onChange(notify)
+  release = true
+  node.refresh()
+  await Promise.resolve()
+  expect(node.getSnapshot()).toEqual({
+    value: null,
+    status: 'idle',
+    error: null
+  })
+  expect(node.pendingPromise).toBeNull()
+  expect(notify).not.toHaveBeenCalled()
 })

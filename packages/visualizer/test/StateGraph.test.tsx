@@ -73,3 +73,22 @@ it('keeps details usable for unusual errors and non-JSON state', () => {
     History.clear()
   }
 })
+
+it('hides details for a node absent from a past snapshot, even with a built-in name', () => {
+  const first = new Entity('first', [], () => 1)
+  const view = render(<StateGraph />)
+  try {
+    act(() => first.mount())
+    const late = new Entity('constructor', [], () => 2)
+    act(() => late.mount())
+    fireEvent.click(screen.getByText('constructor'))
+    expect(screen.getByText('Node Details')).toBeTruthy()
+    fireEvent.click(screen.getByText('change first'))
+    expect(screen.queryByText('Node Details')).toBeNull()
+    act(() => late.unmount())
+  } finally {
+    view.unmount()
+    first.unmount()
+    History.clear()
+  }
+})
