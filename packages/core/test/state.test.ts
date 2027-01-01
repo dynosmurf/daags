@@ -217,3 +217,128 @@ it('bounds history, snapshots only with a subscriber and captures arguments by v
     stop()
   }
 })
+
+it('acquires each parent once when a mount observer mounts the child again', () => {
+  const init = vi.fn(() => 1)
+  const root = new Entity('root', [], init)
+  const child = new Entity('child', [root], () => root.getState()! * 2)
+  const again = () => {
+    root.cancelOnMount(again)
+    child.mount()
+  }
+  root.onMountChange(again)
+  child.mount()
+  expect(init).toHaveBeenCalledTimes(1)
+  expect(child.getState()).toBe(2)
+  expect(root.getTotalMounts()).toBe(1)
+  child.unmount()
+  child.unmount()
+  expect(root.getTotalMounts()).toBe(0)
+})
+
+it('releases all inputs when a mount observer immediately unmounts a join', () => {
+  const a = new Entity('a', [], () => 1)
+  const b = new Entity('b', [], () => 2)
+  const join = new Entity('join', [a, b], () => 3)
+  a.onMountChange(() => join.unmount())
+  join.mount()
+  expect([a, b, join].map((n) => n.getTotalMounts())).toEqual([0, 0, 0])
+})
+
+it('drains sibling listeners, child notifications and queued writes after a listener throws', () => {
+  let value = 1
+  const root = new Entity('root', [], () => value)
+  const child = new Entity('child', [root], () => root.getState()! * 2)
+  child.mount()
+  const seen: number[] = []
+  const broken = () => {
+    root.cancelOnChange(broken)
+    value++
+    root.refresh()
+    throw new Error('broken observer')
+  }
+  root.onChange(broken)
+  const sibling = vi.fn()
+  root.onChange(sibling)
+  child.onChange(() => seen.push(child.getState()!))
+  value = 2
+  expect(() => root.refresh()).toThrow('broken observer')
+  expect(sibling).toHaveBeenCalledTimes(2)
+  expect(seen).toEqual([4, 6])
+})
+
+it('retains a failed computation until its inputs change or it is explicitly retried', async () => {
+  let url = '/one?a'
+  const path = new Entity('url', [], () => url)
+  const key = new Entity('key', [path], () => path.getState()!.split('?')[0])
+  const run = vi
+    .fn()
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValue(1)
+  const data = new Entity('load', [key], run)
+  data.mount()
+  await expect(data.pendingPromise).rejects.toThrow('offline')
+  url = '/one?b'
+  path.refresh()
+  path.refresh()
+  expect(run).toHaveBeenCalledTimes(1)
+  expect(data.getSnapshot().status).toBe('error')
+  data.refresh()
+  await data.pendingPromise
+  expect(data.getState()).toBe(1)
+  url = '/two'
+  path.refresh()
+  await data.pendingPromise
+  expect(run).toHaveBeenCalledTimes(3)
+})
+
+it('restores a local failure when an inherited error clears with the same inputs', () => {
+  let offline = false
+  let value = 1
+  const source = new Entity('source', [], () => {
+    if (offline) {
+      throw new Error('parent failed')
+    }
+    return value
+  })
+  const run = vi.fn(() => {
+    if (value === 1) {
+      throw new Error('child failed')
+    }
+    return value
+  })
+  const child = new Entity('child', [source], run)
+  child.mount()
+  offline = true
+  source.refresh()
+  expect(child.getSnapshot().error).toEqual(new Error('parent failed'))
+  offline = false
+  source.refresh()
+  expect(child.getSnapshot().error).toEqual(new Error('child failed'))
+  expect(run).toHaveBeenCalledTimes(1)
+  value++
+  source.refresh()
+  expect(child.getState()).toBe(2)
+})
+
+it('settles a failed async clone without leaving a pending child', async () => {
+  let invalid = true
+  const data = new Entity('data', [], async () => ({
+    get value() {
+      if (invalid) {
+        throw new Error('unreadable')
+      }
+      return 1
+    }
+  }))
+  const field = new Entity('field', [data], () => data.getState()?.value)
+  field.mount()
+  await Promise.resolve()
+  expect(data.pendingPromise).toBeNull()
+  expect(field.getSnapshot().status).toBe('error')
+  expect(field.pendingParentCount).toBe(0)
+  invalid = false
+  data.refresh()
+  await Promise.resolve()
+  expect(field.getState()).toBe(1)
+})

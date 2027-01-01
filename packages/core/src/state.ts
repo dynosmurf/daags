@@ -213,6 +213,24 @@ export class Mutation<
   }
 }
 
+function notify(listeners: (() => void)[], errors: unknown[]) {
+  for (const listener of [...listeners]) {
+    try {
+      listener()
+    } catch (error) {
+      errors.push(error)
+    }
+  }
+}
+
+function throwListenerErrors(errors: unknown[]) {
+  if (errors.length) {
+    throw errors.length === 1
+      ? errors[0]
+      : new AggregateError(errors, 'Entity observers failed')
+  }
+}
+
 export class Entity<
   T,
   K extends string,
@@ -221,6 +239,7 @@ export class Entity<
   public static registered: Record<string, AnyEntity> = Object.create(null)
   private static queued = new Set<AnyEntity>()
   private static changed = new Set<AnyEntity>()
+  private static mountEvents: [AnyEntity, 'mount' | 'unmount'][] = []
   private static batchDepth = 0
 
   private parents: D
@@ -239,6 +258,8 @@ export class Entity<
   }
   private version = 0
   private parentVersions: number[] | null = null
+  // Keep a failure from this calculation separate from a blocked parent's error.
+  private ownFailure: { error: unknown } | null = null
   private generation = 0
   public pendingPromise: Promise<T> | null = null
   public pendingParentCount = 0
@@ -287,15 +308,9 @@ export class Entity<
   }
 
   public notifyListeners() {
-    for (const listener of [...this.listeners]) {
-      listener()
-    }
-  }
-
-  private notifyMountListeners() {
-    for (const mountListener of [...this.mountListeners]) {
-      mountListener()
-    }
+    const errors: unknown[] = []
+    notify(this.listeners, errors)
+    throwListenerErrors(errors)
   }
 
   public getParents() {
@@ -363,42 +378,41 @@ export class Entity<
   // Each active child holds one reference on its parents, regardless of
   // the number of paths or direct subscriptions that lead to that child.
   public mount(direct = true) {
-    if (!this.isMounted()) {
-      for (const parent of this.parents) {
-        parent.mount(false)
-      }
-    }
-    this.mounts++
-    if (!direct) {
-      this.indirectMounts++
-    }
-    History.record(this, 'mount')
-    this.notifyMountListeners()
-    if (this.mounts === 1) {
-      this.handleParentChange()
-    }
+    Entity.batch(() => this.changeMount(1, direct))
   }
 
   public unmount(direct = true) {
-    if (direct ? !this.getDirectMounts() : !this.indirectMounts) {
+    Entity.batch(() => this.changeMount(-1, direct))
+  }
+
+  // Reserve the active edge first. Observers may reenter either operation,
+  // so defer them until the entire branch has acquired or released its inputs.
+  private changeMount(delta: 1 | -1, direct: boolean) {
+    if (delta < 0 && !(direct ? this.getDirectMounts() : this.indirectMounts)) {
       return
     }
-    this.mounts--
+    this.mounts += delta
     if (!direct) {
-      this.indirectMounts--
+      this.indirectMounts += delta
     }
+    const first = delta === 1 && this.mounts === 1
     if (!this.isMounted()) {
       ++this.generation
       this.pendingPromise = null
       this.pendingParentCount = 0
       this.parentVersions = null
+      this.ownFailure = null
       this.snapshot = { value: null, status: 'idle', error: null }
+    }
+    if (first || !this.isMounted()) {
       for (const parent of this.parents) {
-        parent.unmount(false)
+        parent.changeMount(delta, false)
       }
     }
-    History.record(this, 'unmount')
-    this.notifyMountListeners()
+    if (first) {
+      Entity.queued.add(this)
+    }
+    Entity.mountEvents.push([this, delta === 1 ? 'mount' : 'unmount'])
   }
 
   // Process a synchronous group of writes as a single update. Mark a node
@@ -419,7 +433,16 @@ export class Entity<
   }
 
   private static flush() {
-    while (Entity.queued.size || Entity.changed.size) {
+    const errors: unknown[] = []
+    while (
+      Entity.mountEvents.length ||
+      Entity.queued.size ||
+      Entity.changed.size
+    ) {
+      for (const [node, type] of Entity.mountEvents.splice(0)) {
+        History.record(node, type)
+        notify(node.mountListeners, errors)
+      }
       const visited = new Set<AnyEntity>()
       const order: AnyEntity[] = []
       const visit = (node: AnyEntity) => {
@@ -439,10 +462,11 @@ export class Entity<
       Entity.changed.clear()
       for (const node of notifications) {
         if (node.isMounted()) {
-          node.notifyListeners()
+          notify(node.listeners, errors)
         }
       }
     }
+    throwListenerErrors(errors)
   }
 
   public handleParentChange() {
@@ -480,12 +504,13 @@ export class Entity<
         (parent, i) => parent.version === this.parentVersions?.[i]
       )
     ) {
-      if (!this.pendingPromise && this.snapshot.status !== 'idle') {
-        this.publish('idle')
+      if (!this.pendingPromise) {
+        this.publish(this.ownFailure ? 'error' : 'idle', this.ownFailure?.error)
       }
       return
     }
 
+    this.ownFailure = null
     this.parentVersions = this.parents.map((parent) => parent.version)
     const generation = ++this.generation
     this.pendingPromise = null
@@ -494,17 +519,32 @@ export class Entity<
       if (result instanceof Promise) {
         this.pendingPromise = result
         this.publish('pending')
-        result.then(
-          (value) => this.settle(generation, { value }),
-          (error) => this.settle(generation, { error })
-        )
+        result
+          .then(
+            (value) => this.settle(generation, { value }),
+            (error) => this.settle(generation, { error })
+          )
+          .catch((error) => {
+            // A subscriber can throw after the async value has been committed.
+            // There is no synchronous caller to receive that exception.
+            if (typeof reportError === 'function') {
+              reportError(error)
+            } else {
+              // eslint-disable-next-line no-console
+              console.error(error)
+            }
+          })
       } else {
         this.commit(result)
       }
     } catch (error) {
-      this.parentVersions = null
-      this.publish('error', error)
+      this.fail(error)
     }
+  }
+
+  private fail(error: unknown, async = false) {
+    this.ownFailure = { error }
+    this.publish('error', error, async)
   }
 
   private settle(
@@ -517,10 +557,13 @@ export class Entity<
     Entity.batch(() => {
       this.pendingPromise = null
       if ('error' in result) {
-        this.parentVersions = null
-        this.publish('error', result.error, true)
+        this.fail(result.error, true)
       } else {
-        this.commit(result.value, true)
+        try {
+          this.commit(result.value, true)
+        } catch (error) {
+          this.fail(error, true)
+        }
       }
       this.children.forEach((child) => Entity.queued.add(child))
     })
@@ -528,8 +571,9 @@ export class Entity<
 
   private commit(value: T, async = false) {
     if (!isEqual(this.snapshot.value, value)) {
+      const copy = cloneDeep(value)
       this.version++
-      this.snapshot = { value: cloneDeep(value), status: 'idle', error: null }
+      this.snapshot = { value: copy, status: 'idle', error: null }
       Entity.changed.add(this)
       History.record(this, 'change', async)
     } else {
