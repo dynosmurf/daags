@@ -1,34 +1,34 @@
-import { useState, useEffect } from 'react'
-import { Entity, Mutation } from '@daags/core'
+import { useSyncExternalStore, useCallback, useMemo } from 'react'
+import type { Entity, Mutation } from '@daags/core'
 
-export function useEntity<T>(entity: Entity<T, any>) {
-  const [value, setValue] = useState(entity.getState())
-  const caller =
-    new Error().stack?.split('\n')[2].trim().split(' ')[1] || 'Unknown'
+function useSubscription<T>(entity: Entity<T, string>) {
+  return useCallback(
+    (notify: () => void) => {
+      entity.onChange(notify)
+      entity.mount()
+      return () => {
+        entity.cancelOnChange(notify)
+        entity.unmount()
+      }
+    },
+    [entity]
+  )
+}
 
-  useEffect(() => {
-    setValue(entity.getState())
+export function useEntity<T>(entity: Entity<T, string>) {
+  const read = () => entity.getState()
+  return useSyncExternalStore(useSubscription(entity), read, read)
+}
 
-    const changeHandler = () => {
-      setValue(entity.getState())
-    }
-    entity.onChange(changeHandler, caller)
-
-    entity.mount()
-
-    return () => {
-      entity.cancelOnChange(changeHandler)
-      entity.unmount()
-    }
-  }, [])
-
-  return value
+export function useEntityState<T>(entity: Entity<T, string>) {
+  const read = () => entity.getSnapshot()
+  return useSyncExternalStore(useSubscription(entity), read, read)
 }
 
 export function useMutation<
-  T extends readonly [...Entity<any, any>[]],
-  P extends any[],
+  T extends readonly Entity<unknown, string>[],
+  P extends unknown[],
   M
 >(mutation: Mutation<T, P, M, string>) {
-  return mutation.getFn()
+  return useMemo(() => mutation.getFn(), [mutation])
 }

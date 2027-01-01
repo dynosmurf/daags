@@ -1,29 +1,173 @@
-import cloneDeep from 'lodash.clonedeep'
+import cloneDeep from 'lodash/cloneDeep'
+import isEqual from 'lodash/isEqual'
 
-export type EntityDeps = Entity<any, any>[]
-/* eslint-ignore */
+type AnyEntity = Entity<unknown, string>
+export type EntityDeps = AnyEntity[]
+export type ValueFn<T, D extends EntityDeps = EntityDeps> = (
+  deps: D
+) => T | Promise<T>
 
-export type ValueFn<T> =
-  | ((deps: EntityDeps) => T) // eslint-disable-line
-  | ((deps: EntityDeps) => Promise<T>) // eslint-disable-line
+export interface EntitySnapshot<T> {
+  readonly value: T | null
+  readonly status: 'pending' | 'idle' | 'error'
+  readonly error: unknown
+}
 
-export const isEqual = <T>(a: T, b: T): boolean => {
-  if (a === b) {
-    return true
+export interface NodeSnapshot extends EntitySnapshot<unknown> {
+  key: string
+  parents: string[]
+  directMounts: number
+  mounts: number
+  pendingParentCount: number
+  listenerCallers: (string | undefined)[]
+}
+
+type Snapshot = Record<string, NodeSnapshot>
+type HistoryEvent = {
+  id: number
+  timestamp: number
+  tick: number
+  hasSnapshot: boolean
+  snapshot: Snapshot
+} & (
+  | {
+      type: 'mutation'
+      mutation: { key: string; deps: string[] }
+      args: unknown[]
+    }
+  | {
+      type: 'mount' | 'unmount' | 'get' | 'change' | 'error'
+      entity: { key: string }
+      async: boolean
+    }
+)
+
+export class History {
+  public static events: HistoryEvent[] = []
+  public static eventEmitter = new EventTarget()
+  private static sequence = 0
+  private static revision = 0
+  private static tick = 0
+  private static tickScheduled = false
+  private static capacity = 100
+  private static recorders = 0
+  private static snapshot: Snapshot = {}
+
+  public static getRevision() {
+    return History.revision
   }
 
-  const bothAreObjects =
-    a && b && typeof a === 'object' && typeof b === 'object'
+  private static emit() {
+    History.revision++
+    History.eventEmitter.dispatchEvent(new Event('event'))
+  }
 
-  return Boolean(
-    bothAreObjects &&
-      Object.keys(a).length === Object.keys(b).length &&
-      Object.entries(a).every(([k, v]) => isEqual(v, b[k as keyof T]))
-  )
+  public static get limit() {
+    return History.capacity
+  }
+
+  public static set limit(value: number) {
+    if (!Number.isSafeInteger(value) || value < 0) {
+      throw new RangeError('Expected a non-negative history limit')
+    }
+    if (!History.capacity && value && History.recorders) {
+      History.snapshot = History.capture()
+    } else if (!value) {
+      History.snapshot = {}
+    }
+    History.capacity = value
+    History.events.splice(0, Math.max(0, History.events.length - value))
+    History.emit()
+  }
+
+  public static clear() {
+    History.events.length = 0
+    History.emit()
+  }
+
+  // Only the inspector needs a graph snapshot. Unchanged nodes share their
+  // committed value and metadata across frames. Never clone a live graph.
+  public static capture(): Snapshot {
+    return Object.fromEntries(
+      Object.values(Entity.registered).map((node) => [node.key, node.inspect()])
+    )
+  }
+
+  public static subscribe(listener: () => void) {
+    if (History.recorders++ === 0 && History.limit) {
+      History.snapshot = History.capture()
+    }
+    History.eventEmitter.addEventListener('event', listener)
+    return () => {
+      History.eventEmitter.removeEventListener('event', listener)
+      if (--History.recorders === 0) {
+        History.snapshot = {}
+      }
+    }
+  }
+
+  private static append(event: HistoryEvent) {
+    if (!History.tickScheduled) {
+      History.tickScheduled = true
+      setTimeout(() => {
+        History.tick++
+        History.tickScheduled = false
+      }, 0)
+    }
+    History.events.push(event)
+    if (History.events.length > History.limit) {
+      History.events.shift()
+    }
+    History.emit()
+  }
+
+  private static frame() {
+    return {
+      id: ++History.sequence,
+      timestamp: Date.now(),
+      tick: History.tick,
+      hasSnapshot: History.recorders > 0,
+      snapshot: History.snapshot
+    }
+  }
+
+  public static record(
+    entity: AnyEntity,
+    type: 'mount' | 'unmount' | 'get' | 'change' | 'error',
+    async = false
+  ) {
+    if (!History.limit) {
+      History.emit()
+      return
+    }
+    if (History.recorders) {
+      History.snapshot = { ...History.snapshot, [entity.key]: entity.inspect() }
+    }
+    History.append({
+      ...History.frame(),
+      type,
+      async,
+      entity: { key: entity.key }
+    })
+  }
+
+  public static recordMutationEvent(
+    mutation: { key: string; deps: object },
+    args: unknown[]
+  ) {
+    if (History.limit) {
+      History.append({
+        ...History.frame(),
+        type: 'mutation',
+        mutation: { key: mutation.key, deps: Object.keys(mutation.deps) },
+        args: cloneDeep(args)
+      })
+    }
+  }
 }
 
 // Function to strictly infer entity mappings
-export function mapEntities<const T extends readonly [...Entity<any, any>[]]>(
+export function mapEntities<const T extends readonly AnyEntity[]>(
   entities: T
 ): { [K in T[number]['key']]: Extract<T[number], { key: K }> } {
   return Object.fromEntries(entities.map((entity) => [entity.key, entity])) as {
@@ -31,149 +175,19 @@ export function mapEntities<const T extends readonly [...Entity<any, any>[]]>(
   }
 }
 
-interface MutationSnapshot {
-  timestamp: number,
-  tick: number
-  type: 'mutation'
-  mutation: Mutation<any, any, any, string>
-  args: any[]
-  snapshot: Record<string, Entity<any, any>>
-}
-
-interface GetSnapshot {
-  timestamp: number
-  tick: number
-  type: 'get'
-  entity: Entity<any, any>
-  snapshot: Record<string, Entity<any, any>>
-}
-
-interface ChangeSnapshot {
-  timestamp: number
-  tick: number
-  type: 'change'
-  async: boolean
-  entity: Entity<any, any>
-  snapshot: Record<string, Entity<any, any>>
-}
-
-interface MountSnapshot {
-  timestamp: number
-  tick: number
-  type: 'mount' | 'unmount'
-  entity: Entity<any, any>
-  snapshot: Record<string, Entity<any, any>>
-}
-
-class EventEmitter extends EventTarget {
-  emit() {
-    this.dispatchEvent(new Event('event'))
-  }
-}
-
-let tickCount = 0;
-let shouldIncrement = false;
-
-export class History {
-  public static incrementTickCount() {
-    shouldIncrement = true;
-    setTimeout(() => {
-      if (shouldIncrement) {
-        tickCount++;
-        shouldIncrement = false
-      }
-    }, 0)
-  }
-  public static events: (
-    | MutationSnapshot
-    | GetSnapshot
-    | ChangeSnapshot
-    | MountSnapshot
-  )[] = []
-  public static eventEmitter: EventEmitter = new EventEmitter()
-
-  public static recordGetEvent(entity: Entity<any, any>) {
-    History.incrementTickCount()
-    History.events.push({
-      timestamp: Date.now(),
-      tick: tickCount,
-      type: 'get',
-      entity,
-      snapshot: History.getSnapshot()
-    })
-    History.eventEmitter.emit()
-  }
-
-  public static recordChangeEvent(
-    entity: Entity<any, any>,
-    async: boolean = false
-  ) {
-    History.incrementTickCount()
-    History.events.push({
-      timestamp: Date.now(),
-      tick: tickCount,
-      type: 'change',
-      entity,
-      async,
-      snapshot: History.getSnapshot()
-    })
-    History.eventEmitter.emit()
-  }
-
-  public static recordMountEvent(entity: Entity<any, any>) {
-    History.incrementTickCount()
-    History.events.push({
-      timestamp: Date.now(),
-      tick: tickCount,
-      type: 'mount',
-      entity,
-      snapshot: History.getSnapshot()
-    })
-    History.eventEmitter.emit()
-  }
-
-  public static recordUnmountEvent(entity: Entity<any, any>) {
-    History.incrementTickCount()
-    History.events.push({
-      timestamp: Date.now(),
-      tick: tickCount,
-      type: 'unmount',
-      entity,
-      snapshot: History.getSnapshot()
-    })
-    History.eventEmitter.emit()
-  }
-
-  public static recordMutationEvent(
-    mutation: Mutation<any, any, any, string>,
-    args: any[]
-  ) {
-    History.incrementTickCount()
-    History.events.push({
-      timestamp: Date.now(),
-      tick: tickCount,
-      type: 'mutation',
-      mutation,
-      args,
-      snapshot: History.getSnapshot()
-    })
-    History.eventEmitter.emit()
-  }
-
-  private static getSnapshot() {
-    return cloneDeep(Entity.registered)
-  }
-}
-
 // Mutator class
 export class Mutation<
-  const T extends readonly [...Entity<any, any>[]],
-  P extends any[],
+  const T extends readonly AnyEntity[],
+  P extends unknown[],
   M,
   Q extends string
 > {
   public key: Q
-  public static registered: Mutation<any, any, any, string>[] = []
+  public static registered: Array<{
+    key: string
+    deps: Record<string, AnyEntity>
+    getFn(): (...args: never[]) => unknown
+  }> = []
   deps: { [K in T[number]['key']]: Extract<T[number], { key: K }> }
   private fn
 
@@ -181,8 +195,8 @@ export class Mutation<
     key: Q,
     entities: T,
     fn: (
-      deps: { [K in T[number]['key']]: Extract<T[number], { key: K }> }, // eslint-disable-line
-      ...args: P // eslint-disable-line
+      deps: { [K in T[number]['key']]: Extract<T[number], { key: K }> },
+      ...args: P
     ) => M
   ) {
     this.key = key
@@ -194,60 +208,56 @@ export class Mutation<
   getFn() {
     return (...args: P) => {
       History.recordMutationEvent(this, args)
-      return this.fn(this.deps, ...args)
+      return Entity.batch(() => this.fn(this.deps, ...args))
     }
   }
 }
 
-export class Entity<T, K extends string> {
-  public static registered: Record<string, Entity<any, any>> = {}
+export class Entity<
+  T,
+  K extends string,
+  const D extends EntityDeps = EntityDeps
+> {
+  public static registered: Record<string, AnyEntity> = Object.create(null)
+  private static queued = new Set<AnyEntity>()
+  private static changed = new Set<AnyEntity>()
+  private static batchDepth = 0
 
-  // State nodes from which the state of this node can be derived either directly or with call to external store
-  public key: K
-  private parents: EntityDeps = []
-  private status: 'pending' | 'idle' = 'idle'
-
-  // State nodes which depend on the value of this state node
+  private parents: D
+  private valueFn: () => T | Promise<T>
   private children: EntityDeps = []
-
-  // Function which returns the value of this node given the values of all
-  // parents
-  private valueFn: ValueFn<T>
-
-  // The current value of this node
-  private value: T | null = null
-  private prevValue: T | null = null
-  private parentVersions: number[] = []
-  private version = 0
-
-  // A counter which tracks the number of times this node has been "mounted",
-  // or how many direct external listeners there are
-  private mounts: number = 0
-
-  private indirectMounts: number = 0
-
-  // A counter which tracks the number of external listeners including only
-  // listeners assinged to children
-  private parentMounted: number = 0
-
-  // Functions which will be called when the value of this node changes either
-  // as a result of a direct mutation or a parent value changing.
+  private mounts = 0
+  private indirectMounts = 0
   private listeners: (() => void)[] = []
   public listenerCallers: (string | undefined)[] = []
   private mountListeners: (() => void)[] = []
 
+  private snapshot: EntitySnapshot<T> = {
+    value: null,
+    status: 'idle',
+    error: null
+  }
+  private version = 0
+  private parentVersions: number[] | null = null
+  private generation = 0
   public pendingPromise: Promise<T> | null = null
-  public pendingParentCount: number = 0
+  public pendingParentCount = 0
 
-  constructor(key: K, parents: EntityDeps, valueFn: ValueFn<T>) {
-    this.key = key
-    this.parents = parents
-    this.parentVersions = parents.map(() => -1)
-    this.valueFn = valueFn
-    // if mutations is a function, we assume it is a setterFn
-
+  constructor(
+    public readonly key: K,
+    parents: D,
+    valueFn: ValueFn<T, D>
+  ) {
+    if (Object.hasOwn(Entity.registered, key)) {
+      throw new Error(`Duplicate entity key: ${key}`)
+    }
+    if (new Set(parents).size !== parents.length) {
+      throw new Error(`Duplicate parent of ${key}`)
+    }
+    this.parents = [...parents] as D
+    this.valueFn = () => valueFn([...this.parents] as D)
     for (const parent of parents) {
-      parent.addChild(this)
+      parent.children.push(this)
     }
     Entity.registered[key] = this
   }
@@ -276,165 +286,73 @@ export class Entity<T, K extends string> {
     }
   }
 
-  public getChildren() {
-    return this.children
+  public notifyListeners() {
+    for (const listener of [...this.listeners]) {
+      listener()
+    }
+  }
+
+  private notifyMountListeners() {
+    for (const mountListener of [...this.mountListeners]) {
+      mountListener()
+    }
   }
 
   public getParents() {
-    return this.parents
+    return [...this.parents]
+  }
+
+  public getChildren() {
+    return [...this.children]
+  }
+
+  public addParent(parent: AnyEntity) {
+    if (this.isMounted()) {
+      throw new Error('Cannot change dependencies while mounted')
+    }
+    if (this.parents.includes(parent)) {
+      return
+    }
+    const ancestors = new Set([parent])
+    for (const node of ancestors) {
+      if (node === this) {
+        throw new Error(`Cyclic dependency at ${this.key}`)
+      }
+      node.parents.forEach((p) => ancestors.add(p))
+    }
+    this.parents.push(parent)
+    parent.children.push(this)
+  }
+
+  public addChild(child: AnyEntity) {
+    child.addParent(this)
+  }
+
+  public getSnapshot() {
+    return this.snapshot
+  }
+
+  public getState() {
+    return this.snapshot.value
+  }
+
+  public inspect(): NodeSnapshot {
+    return {
+      ...this.snapshot,
+      key: this.key,
+      parents: this.parents.map((p) => p.key),
+      directMounts: this.getDirectMounts(),
+      mounts: this.mounts,
+      pendingParentCount: this.pendingParentCount,
+      listenerCallers: this.listenerCallers.filter(Boolean)
+    }
   }
 
   public isMounted() {
     return this.mounts > 0
   }
 
-  public addParent(parent: Entity<any, any>) {
-    this.parents.push(parent)
-  }
-
-  public addChild(child: Entity<any, any>) {
-    this.children.push(child)
-  }
-
-  public notifyListeners() {
-    for (const listener of this.listeners) {
-      listener()
-    }
-  }
-
-  private notifyMountListeners() {
-    for (const mountListener of this.mountListeners) {
-      mountListener()
-    }
-  }
-
-  private parentHasChanged() {
-    if (this.parents.length) {
-      for (let i = 0; i < this.parents.length; i++) {
-        if (this.parents[i].version > this.parentVersions[i]) {
-          return true
-        }
-      }
-    } else {
-      return true
-    }
-  }
-
-  public handleParentPending() {
-    this.pendingParentCount++
-    for (const child of this.children) {
-      child.handleParentPending()
-    }
-  }
-
-  public handleParentResolve() {
-    this.pendingParentCount--
-    for (const child of this.children) {
-      child.handleParentResolve()
-    }
-  }
-
-  public handleParentChange() {
-    /**
-     * Should only execute if for any parent value != prevVal
-     */
-
-    if (!this.isMounted()) {
-      if (this.value !== null) {
-        this.value = null
-        History.recordChangeEvent(this)
-      }
-      return
-    }
-    if (!this.parentHasChanged()) {
-      // noop
-      return
-    }
-
-    if (this.pendingParentCount > 0) {
-      // a parent has changed but one or more parents are still in pending
-      // state so no recomputation should be performed until they are idle.
-      // TODO: is this actually the behavior we want, it could be the case that
-      // multiple pending parents cause the application to become deadlocked.
-      // A better behavior might be to recompute with the recieved value but
-      // maintain the pending status of children.
-      return
-    }
-
-    const result = this.valueFn(this.parents)
-    if (result instanceof Promise) {
-      if (this.status !== 'pending') {
-        for (const child of this.children) {
-          // we only want to recurse to mounted children
-          child.handleParentPending()
-        }
-      }
-      this.pendingPromise = result
-      this.status = 'pending'
-
-      // this will immediately set the status of all child nodes to be pending
-      // need to set current node status to pending
-      // need to push promise onto queue of pending promises for this node
-      // need to propigate status to all children
-
-      History.recordGetEvent(this)
-      ;(result as Promise<T>).then((value: T) => {
-        if (result !== this.pendingPromise) {
-          // if the promise currently being resolved isn't the last promise to be queued
-          // we want to do nothing
-          return
-        } else {
-          // we actually need to keep track of the state of each parent. We should
-          // not set the state of a child to be idle unless all parents have resolved.
-          this.status = 'idle'
-          this.pendingPromise = null
-          for (const child of this.children) {
-            child.handleParentResolve()
-          }
-        }
-        // need to remove this promise from set of pending promises for node
-        // if it was the most recent to be pushed to the queue then we want
-        // to handle
-
-        // How do we want to handle the behavior here or should it be configurable?
-        this.prevValue = this.value
-        this.value = cloneDeep(value)
-        if (!isEqual(this.value, this.prevValue)) {
-          this.version++
-          History.recordChangeEvent(this, true)
-          for (const child of this.children) {
-            if (child.getTotalMounts() > 0) {
-              child.handleParentChange()
-            }
-          }
-          this.notifyListeners()
-        } else {
-          History.recordChangeEvent(this, true)
-        }
-      })
-    } else {
-      this.prevValue = this.value
-      this.value = cloneDeep(result)
-      if (!isEqual(this.value, this.prevValue)) {
-        this.version++
-        History.recordChangeEvent(this)
-        for (const child of this.children) {
-          if (child.getTotalMounts() > 0) {
-            child.handleParentChange()
-          }
-        }
-
-        this.notifyListeners()
-      }
-    }
-  }
-
-  public getState() {
-    return this.value
-  }
-
   public getDirectMounts() {
-    // TODO: for now returns total
     return this.mounts - this.indirectMounts
   }
 
@@ -442,42 +360,196 @@ export class Entity<T, K extends string> {
     return this.mounts
   }
 
+  // Each active child holds one reference on its parents, regardless of
+  // the number of paths or direct subscriptions that lead to that child.
   public mount(direct = true) {
-    for (const parent of this.parents) {
-      parent.mount(false)
+    if (!this.isMounted()) {
+      for (const parent of this.parents) {
+        parent.mount(false)
+      }
     }
-
-    const notify = !this.isMounted()
-
     this.mounts++
     if (!direct) {
       this.indirectMounts++
     }
-
-    if (notify) {
-      History.recordMountEvent(this)
-      this.notifyMountListeners()
+    History.record(this, 'mount')
+    this.notifyMountListeners()
+    if (this.mounts === 1) {
       this.handleParentChange()
-      // TODO: do we need to call this on mount?
     }
   }
 
   public unmount(direct = true) {
-    if (!this.isMounted()) {
+    if (direct ? !this.getDirectMounts() : !this.indirectMounts) {
       return
-    }
-    this.notifyMountListeners()
-
-    for (const parent of this.parents) {
-      parent.unmount(false)
     }
     this.mounts--
     if (!direct) {
       this.indirectMounts--
     }
-    if (this.mounts === 0) {
-      History.recordUnmountEvent(this)
-      this.handleParentChange()
+    if (!this.isMounted()) {
+      ++this.generation
+      this.pendingPromise = null
+      this.pendingParentCount = 0
+      this.parentVersions = null
+      this.snapshot = { value: null, status: 'idle', error: null }
+      for (const parent of this.parents) {
+        parent.unmount(false)
+      }
+    }
+    History.record(this, 'unmount')
+    this.notifyMountListeners()
+  }
+
+  // Process a synchronous group of writes as a single update. Mark a node
+  // once during traversal, then reverse postorder puts every parent first.
+  public static batch<R>(action: () => R): R {
+    Entity.batchDepth++
+    try {
+      return action()
+    } finally {
+      try {
+        if (Entity.batchDepth === 1) {
+          Entity.flush()
+        }
+      } finally {
+        Entity.batchDepth--
+      }
+    }
+  }
+
+  private static flush() {
+    while (Entity.queued.size || Entity.changed.size) {
+      const visited = new Set<AnyEntity>()
+      const order: AnyEntity[] = []
+      const visit = (node: AnyEntity) => {
+        if (!node.isMounted() || visited.has(node)) {
+          return
+        }
+        visited.add(node)
+        node.children.forEach(visit)
+        order.push(node)
+      }
+      Entity.queued.forEach(visit)
+      Entity.queued.clear()
+      for (const node of order.reverse()) {
+        node.evaluate()
+      }
+      const notifications = [...Entity.changed]
+      Entity.changed.clear()
+      for (const node of notifications) {
+        if (node.isMounted()) {
+          node.notifyListeners()
+        }
+      }
+    }
+  }
+
+  public handleParentChange() {
+    if (this.isMounted()) {
+      Entity.batch(() => Entity.queued.add(this))
+    }
+  }
+
+  public refresh() {
+    this.parentVersions = null
+    this.handleParentChange()
+  }
+
+  private evaluate() {
+    // Re-read direct inputs on every wakeup. This covers late attachment
+    // and a blocked input settling without changing its value.
+    this.pendingParentCount = this.parents.filter(
+      (p) => p.snapshot.status === 'pending'
+    ).length
+    const failed = this.parents.find((p) => p.snapshot.status === 'error')
+    if (failed || this.pendingParentCount) {
+      if (this.pendingPromise) {
+        ++this.generation
+        this.pendingPromise = null
+        this.parentVersions = null
+      }
+      this.publish(failed ? 'error' : 'pending', failed?.snapshot.error)
+      return
+    }
+
+    if (
+      this.parents.length &&
+      this.parentVersions &&
+      this.parents.every(
+        (parent, i) => parent.version === this.parentVersions?.[i]
+      )
+    ) {
+      if (!this.pendingPromise && this.snapshot.status !== 'idle') {
+        this.publish('idle')
+      }
+      return
+    }
+
+    this.parentVersions = this.parents.map((parent) => parent.version)
+    const generation = ++this.generation
+    this.pendingPromise = null
+    try {
+      const result = this.valueFn()
+      if (result instanceof Promise) {
+        this.pendingPromise = result
+        this.publish('pending')
+        result.then(
+          (value) => this.settle(generation, { value }),
+          (error) => this.settle(generation, { error })
+        )
+      } else {
+        this.commit(result)
+      }
+    } catch (error) {
+      this.parentVersions = null
+      this.publish('error', error)
+    }
+  }
+
+  private settle(
+    generation: number,
+    result: { value: T } | { error: unknown }
+  ) {
+    if (generation !== this.generation || !this.isMounted()) {
+      return
+    }
+    Entity.batch(() => {
+      this.pendingPromise = null
+      if ('error' in result) {
+        this.parentVersions = null
+        this.publish('error', result.error, true)
+      } else {
+        this.commit(result.value, true)
+      }
+      this.children.forEach((child) => Entity.queued.add(child))
+    })
+  }
+
+  private commit(value: T, async = false) {
+    if (!isEqual(this.snapshot.value, value)) {
+      this.version++
+      this.snapshot = { value: cloneDeep(value), status: 'idle', error: null }
+      Entity.changed.add(this)
+      History.record(this, 'change', async)
+    } else {
+      this.publish('idle', null, async)
+    }
+  }
+
+  private publish(
+    status: EntitySnapshot<T>['status'],
+    error: unknown = null,
+    async = false
+  ) {
+    if (status !== this.snapshot.status || error !== this.snapshot.error) {
+      this.snapshot = { ...this.snapshot, status, error }
+      Entity.changed.add(this)
+      History.record(
+        this,
+        status === 'pending' ? 'get' : status === 'error' ? 'error' : 'change',
+        async
+      )
     }
   }
 }

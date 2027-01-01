@@ -1,0 +1,219 @@
+import { afterEach, expect, it, vi } from 'vitest'
+import { Entity, History, Mutation } from '../src'
+
+afterEach(() => {
+  Entity.registered = {}
+  Mutation.registered = []
+  History.limit = 100
+  History.clear()
+})
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (error: Error) => void
+  const promise = new Promise<T>((ok, fail) => {
+    resolve = ok
+    reject = fail
+  })
+  return { promise, resolve, reject }
+}
+
+it('mounts only active edges and balances subscriptions through shared paths', () => {
+  const root = new Entity('root', [], () => 1)
+  const unused = vi.fn()
+  new Entity('unused', [root], unused)
+  let tip: Entity<number, string> = root
+  for (let i = 0; i < 10; i++) {
+    const a = new Entity('a' + i, [tip], () => 1)
+    const b = new Entity('b' + i, [tip], () => 2)
+    tip = new Entity(
+      'sum' + i,
+      [a, b],
+      ([x, y]) => x.getState()! + y.getState()!
+    )
+  }
+  tip.mount()
+  tip.mount()
+  expect(root.getTotalMounts()).toBe(2)
+  expect(unused).not.toHaveBeenCalled()
+  tip.unmount()
+  expect(tip.getState()).toBe(3)
+  tip.unmount()
+  expect(root.getTotalMounts()).toBe(0)
+})
+
+it('publishes a consistent diamond once and skips unchanged input versions', () => {
+  let value = 1
+  const root = new Entity('x', [], () => value)
+  const a = new Entity('a', [root], ([x]) => 2 * x.getState()!)
+  const b = new Entity('b', [root], ([x]) => 3 * x.getState()!)
+  const calculate = vi.fn(() => a.getState()! + b.getState()!)
+  const sum = new Entity('sum', [a, b], calculate)
+  sum.mount()
+  const seen: (number | null)[] = []
+  sum.onChange(() => seen.push(sum.getState()))
+  value = 2
+  root.handleParentChange()
+  sum.handleParentChange()
+  expect(calculate).toHaveBeenCalledTimes(2)
+  expect(seen).toEqual([10])
+})
+
+it('batches multiple roots in a mutation and drains listener writes', () => {
+  let x = 1
+  let y = 2
+  const a = new Entity('a', [], () => x)
+  const b = new Entity('b', [], () => y)
+  const total = new Entity('sum', [a, b], () => a.getState()! + b.getState()!)
+  const update = new Mutation('update', [a, b], (deps) => {
+    x++
+    deps.a.handleParentChange()
+    y++
+    deps.b.handleParentChange()
+  })
+  total.mount()
+  const seen: (number | null)[] = []
+  const once = () => {
+    total.cancelOnChange(once)
+    x++
+    a.handleParentChange()
+  }
+  total.onChange(once)
+  total.onChange(() => seen.push(total.getState()))
+  update.getFn()()
+  expect(seen).toEqual([5, 6])
+})
+
+it('ignores superseded promises, synchronous replacements and unmounted completions', async () => {
+  const first = deferred<string>()
+  const second = deferred<string>()
+  let value: string | Promise<string> = first.promise
+  const node = new Entity('node', [], () => value)
+  node.mount()
+  value = second.promise
+  node.refresh()
+  first.reject(new Error('obsolete'))
+  await Promise.resolve()
+  expect(node.pendingPromise).toBe(second.promise)
+  value = 'cache'
+  node.refresh()
+  second.resolve('old')
+  await Promise.resolve()
+  expect(node.getState()).toBe('cache')
+  const third = deferred<string>()
+  value = third.promise
+  node.refresh()
+  node.unmount()
+  third.resolve('late')
+  await Promise.resolve()
+  expect(node.getState()).toBeNull()
+})
+
+it('releases blocked work even when the last async value is unchanged', async () => {
+  let value = 1
+  const remote = new Entity('remote', [], async () => 10)
+  const local = new Entity('local', [], () => value)
+  const total = new Entity(
+    'total',
+    [remote, local],
+    ([r, l]) => r.getState()! + l.getState()!
+  )
+  total.mount()
+  await Promise.resolve()
+  expect(total.getState()).toBe(11)
+  remote.refresh()
+  value++
+  local.refresh()
+  expect(total.pendingParentCount).toBe(1)
+  await Promise.resolve()
+  expect(total.pendingParentCount).toBe(0)
+  expect(total.getState()).toBe(12)
+})
+
+it('waits for all inputs when attaching late, including a first null', async () => {
+  const a = deferred<null>()
+  const b = deferred<null>()
+  const left = new Entity('left', [], () => a.promise)
+  const right = new Entity('right', [], () => b.promise)
+  left.mount()
+  const derive = vi.fn(() => left.getState() ?? 'empty')
+  const child = new Entity('child', [left, right], derive)
+  child.mount()
+  expect(child.pendingParentCount).toBe(2)
+  a.resolve(null)
+  await Promise.resolve()
+  expect(derive).not.toHaveBeenCalled()
+  b.resolve(null)
+  await Promise.resolve()
+  expect(child.pendingParentCount).toBe(0)
+  expect(child.getState()).toBe('empty')
+})
+
+it('propagates errors, releases pending state and recovers on retry', async () => {
+  const failure = new Error('offline')
+  const run = vi.fn().mockRejectedValueOnce(failure).mockResolvedValueOnce(42)
+  const parent = new Entity('parent', [], run)
+  const child = new Entity('child', [parent], () => parent.getState())
+  child.mount()
+  await expect(parent.pendingPromise).rejects.toBe(failure)
+  expect(parent.pendingPromise).toBeNull()
+  expect(child.pendingParentCount).toBe(0)
+  expect(child.getSnapshot()).toMatchObject({ status: 'error', error: failure })
+  parent.refresh()
+  await parent.pendingPromise
+  expect(child.getSnapshot()).toEqual({
+    value: 42,
+    status: 'idle',
+    error: null
+  })
+})
+
+it('preserves reference equality for equal values and updates date-only edits', () => {
+  let time = 1000
+  const event = new Entity('event', [], () => ({ start: new Date(time) }))
+  const ms = new Entity('ms', [event], () => event.getState()!.start.getTime())
+  ms.mount()
+  const before = event.getState()
+  event.refresh()
+  expect(event.getState()).toBe(before)
+  time = 2000
+  event.refresh()
+  expect(ms.getState()).toBe(time)
+})
+
+it('rejects duplicate keys and cycles and maintains both directions of an edge', () => {
+  const a = new Entity('a', [], () => 1)
+  const b = new Entity('b', [], () => 2)
+  a.addChild(b)
+  b.getParents().pop()
+  expect(b.getParents()).toEqual([a])
+  expect(() => a.addParent(b)).toThrow(/cyclic/i)
+  expect(() => new Entity('a', [], () => 3)).toThrow(/duplicate/i)
+})
+
+it('bounds history, snapshots only with a subscriber and captures arguments by value', () => {
+  History.limit = 2
+  const item = { name: 'before' }
+  const mutate = new Mutation('rename', [], (_, arg: typeof item) => {
+    arg.name = 'after'
+  })
+  mutate.getFn()(item)
+  const entry = History.events[0]
+  expect(entry.type === 'mutation' && entry.args[0]).toEqual({ name: 'before' })
+  expect(entry.snapshot).toEqual({})
+  const stop = History.subscribe(() => {})
+  try {
+    let value = 0
+    const node = new Entity('node', [], () => ++value)
+    node.mount()
+    node.refresh()
+    expect(History.events.map((event) => event.snapshot.node.value)).toEqual([
+      1, 2
+    ])
+    History.limit = 0
+    node.refresh()
+    expect(History.events).toHaveLength(0)
+  } finally {
+    stop()
+  }
+})

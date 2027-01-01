@@ -1,3 +1,1 @@
-import { useEntity, useMutation } from './hooks'
-
-export { useEntity, useMutation }
+export { useEntity, useEntityState, useMutation } from './hooks'

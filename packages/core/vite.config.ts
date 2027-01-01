@@ -9,9 +9,13 @@ export default defineConfig({
     lib: {
       entry: resolve(__dirname, 'src/index.ts'),
       name: 'daags-core',
-      fileName: (format) => `daags-core.${format}.js`,
+      fileName: (format) =>
+        format === 'cjs' ? 'daags-core.cjs' : `daags-core.${format}.js`,
       formats: ['es', 'cjs', 'umd']
     }
   },
-  plugins: [dts({ insertTypesEntry: true }), tsconfigPaths()]
+  plugins: [
+    dts({ insertTypesEntry: true, pathsToAliases: false }),
+    tsconfigPaths()
+  ]
 })

@@ -2,25 +2,30 @@
   "name": "@daags/hooks",
   "version": "0.1.0",
   "type": "module",
-  "main": "./dist/daags-hooks.cjs.js",
+  "main": "./dist/daags-hooks.cjs",
   "module": "./dist/daags-hooks.es.js",
   "types": "./dist/index.d.ts",
   "exports": {
-    "import": "./dist/daags-hooks.es.js",
-    "require": "./dist/daags-hooks.cjs.js",
     "types": "./dist/index.d.ts",
-    "development": "./src/index.ts"
+    "import": "./dist/daags-hooks.es.js",
+    "require": "./dist/daags-hooks.cjs"
   },
   "scripts": {
     "build": "vite build"
   },
-  "dependencies": {
+  "devDependencies": {
+    "@daags/core": "workspace:*",
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0",
+    "@types/react": "^18.2.34",
+    "@types/react-dom": "^18.2.14"
+  },
+  "files": [
+    "dist"
+  ],
+  "peerDependencies": {
     "@daags/core": "workspace:*",
     "react": "^18.2.0",
     "react-dom": "^18.2.0"
-  },
-  "devDependencies": {
-    "@types/react": "^18.2.34",
-    "@types/react-dom": "^18.2.14"
   }
 }
