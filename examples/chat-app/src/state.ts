@@ -1,5 +1,6 @@
 import { Entity, History, Mutation, State } from '@daags/core'
 import {
+  freezeWorkspace,
   lastActivity,
   newChat,
   newId,
@@ -35,16 +36,29 @@ export const viewer = new State(
   person(preference(profileKey) ?? '')?.id ?? 'alex'
 )
 export const roomId = new Entity('roomId', [], selected)
-export const workspace = new Entity('workspace', [], () => current ?? load())
+// Each IndexedDB transaction returns an independent workspace. Freeze that
+// owned result once, then reuse its read-only messages in every projection.
+const immutable = { immutable: true }
+export const workspace = new Entity(
+  'workspace',
+  [],
+  () => current ?? load().then(freezeWorkspace),
+  immutable
+)
 
-export const inbox = new Entity('inbox', [workspace, viewer], ([data, who]) => {
-  const me = who.getState()!
-  return data
-    .getState()!
-    .chats.filter((chat) => chat.members.includes(me))
-    .sort((a, b) => lastActivity(b) - lastActivity(a))
-    .map((chat) => ({ chat, unread: unread(chat, me) }))
-})
+export const inbox = new Entity(
+  'inbox',
+  [workspace, viewer],
+  ([data, who]) => {
+    const me = who.getState()!
+    return data
+      .getState()!
+      .chats.filter((chat) => chat.members.includes(me))
+      .sort((a, b) => lastActivity(b) - lastActivity(a))
+      .map((chat) => ({ chat, unread: unread(chat, me) }))
+  },
+  immutable
+)
 
 export const activeChat = new Entity(
   'activeChat',
@@ -56,7 +70,8 @@ export const activeChat = new Entity(
       .getState()!
       .chats.filter((chat) => chat.members.includes(who.getState()!))
     return rooms.find((chat) => chat.id === id.getState()) ?? rooms[0]
-  }
+  },
+  immutable
 )
 
 export const savedMessages = new Entity(
@@ -70,7 +85,8 @@ export const savedMessages = new Entity(
           .filter((message) => message.savedBy?.includes(who.getState()!))
           .map((message) => ({ chatId: chat.id, message }))
       )
-      .sort((a, b) => b.message.at - a.message.at)
+      .sort((a, b) => b.message.at - a.message.at),
+  immutable
 )
 
 export type Row = Message & { delivery?: 'sending' | 'failed' }
@@ -94,7 +110,8 @@ export const timeline = new Entity(
       }
     }
     return rows
-  }
+  },
+  immutable
 )
 
 const settings = {
@@ -147,7 +164,7 @@ export const switchProfile = new Mutation(
 function publish(data: Workspace, source?: string) {
   // A slower read from another tab must not roll back a more recent local write.
   if (data.version > (current?.version ?? -1)) {
-    current = data
+    current = freezeWorkspace(data)
     if (source) {
       History.push(source, [workspace], () => workspace.refresh())
     } else {

@@ -261,3 +261,33 @@ it('serializes concurrent tab writes without duplicating a direct conversation',
   expect(chats).toHaveLength(1)
   expect(chats[0].messages.map((m) => m.text)).toEqual(['one', 'two'])
 })
+
+it('shares frozen messages across projections while older frames keep their own data', async () => {
+  const stop = History.subscribe(() => {})
+  try {
+    const prior = activeChat.getState()!
+    const old = prior.messages[2]
+    const saved = structuredClone(old)
+    const change = reactToMessage.getFn()
+    await change('weekend', old.id, '⭐')
+    const frame = History.events.at(-1)!
+    const chat = activeChat.getState()!
+    const current = chat.messages[2]
+    expect(workspace.getState()!.chats.find((c) => c.id === 'weekend')).toBe(
+      chat
+    )
+    expect(
+      inbox.getState()!.find((row) => row.chat.id === 'weekend')?.chat
+    ).toBe(chat)
+    expect(timeline.getState()![2]).toBe(current)
+    expect(Object.isFrozen(current)).toBe(true)
+    expect(Object.isFrozen(current.reactions!['⭐'])).toBe(true)
+    expect(old).toEqual(saved)
+    await change('weekend', old.id, '⭐')
+    expect(frame.snapshot.activeChat.value).toBe(chat)
+    expect(current.reactions!['⭐']).toEqual(['alex'])
+    expect(activeChat.getState()!.messages[2].reactions!['⭐']).toEqual([])
+  } finally {
+    stop()
+  }
+})

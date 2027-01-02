@@ -20,6 +20,7 @@ export default defineConfig({
         __dirname,
         '../../packages/visualizer/src'
       ),
+      '@daags/async': path.resolve(__dirname, '../../packages/async/src'),
       '@daags/core': path.resolve(__dirname, '../../packages/core/src'),
       '@daags/hooks': path.resolve(__dirname, '../../packages/hooks/src')
     }

@@ -26,8 +26,13 @@ quantity.get() // 3, even with no subscribers
 - `set(next)` replaces an input. `update(fn)` and `get()` work with a copy of the latest input, including writes earlier in the same batch. Use synchronous, structured-cloneable data for writable roots. Keep promises in derived entities.
 - `subscribe(run)` activates the branch, immediately delivers its snapshot and returns an idempotent cleanup function. Each snapshot contains `value`, `status` and `error`. Treat published snapshots as read-only.
 - `getState()` reads the last published value. `getSnapshot()` also includes pending and error information. The last reader leaving clears those mounted snapshots. The input remains in memory until the model goes away. Persistence across reloads is up to the app.
+- By default, an `Entity` copies object results on commit. Pass `{ immutable: true }` as its fourth argument only for values that will never change in place, including nested data. [Relay](examples/chat-app/src/state.ts) freezes each loaded workspace once and shares its messages across views. Mutating a shared result can corrupt old frames.
 - A derived entity waits for pending parents, propagates errors and ignores superseded responses. Releasing the branch prevents late results from committing. The underlying network operation can still complete.
 - Entity keys are unique within one loaded copy of core. Use one shared copy for the app and the inspector. The registry and history are global to that copy, so independent apps or concurrent server requests need isolation.
+
+## Optional async helpers
+
+Use [`@daags/async`](packages/async/README.md) for cancellable reads, cursor pagination, debounced writes and push subscriptions. The helpers use the same core graph and require no UI framework. The [calendar](examples/calendar-app/src/entities.ts) uses `resource` to abort superseded month requests. The cart works with core alone.
 
 ## Try the same cart in three views
 
@@ -50,6 +55,12 @@ Open the address printed by Vite. In Vue, add a bag. The HTML and Svelte views a
 | [Svelte](examples/state-app/src/Cart.svelte)        | `entityStore(entity)` for a value or `toStore(source, select?)` from `@daags/svelte` for a snapshot or projection | Svelte's `$store` syntax or manual unsubscribe |
 
 For a minimal browser example, open `/vanilla.html` on the demo server. You can also serve the repository root as static files after building core and open [the plain HTML page](examples/state-app/vanilla.html). Its import map points to the native ES module build.
+
+### Measure recording overhead
+
+After building core, run `node tests/history.bench.mjs` for a 1,000-row workload with one derived value per row. Pass a previous `daags-core.es.js` path to run the same workload against that build. The benchmark reports median time per edit across 25 batches after five warmups. Timing depends on the machine and runtime.
+
+Recording shares unchanged blocks of node metadata between frames. `readSnapshot(entity, frame)` looks up one node directly. Accessing `frame.snapshot` or serializing the frame builds its full key index once. Keeping a frame after it expires still retains its captured values.
 
 ### Share a view and replay snapshots
 
@@ -204,4 +215,4 @@ pnpm build
 pnpm test:packages
 ```
 
-The last check packs all five libraries and exercises CommonJS, ES modules, React rendering, shared Vue and Svelte subscriptions, and TypeScript outside the workspace.
+The last check packs all six libraries and exercises CommonJS, ES modules, React rendering, shared Vue and Svelte subscriptions, and TypeScript outside the workspace.

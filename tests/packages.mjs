@@ -16,7 +16,14 @@ const cwd = mkdtempSync(join(tmpdir(), 'daags-consumer-'))
 const run = (cmd, args) => execFileSync(cmd, args, { cwd, stdio: 'inherit' })
 
 try {
-  for (const name of ['core', 'hooks', 'svelte', 'vue', 'visualizer']) {
+  for (const name of [
+    'core',
+    'async',
+    'hooks',
+    'svelte',
+    'vue',
+    'visualizer'
+  ]) {
     const dir = resolve('packages', name)
     const pkg = require(join(dir, 'package.json'))
     const dest = join(cwd, 'node_modules', pkg.name)
@@ -55,6 +62,9 @@ try {
     const assert = require('node:assert/strict')
     assert.equal(typeof require('@daags/core').Entity, 'function')
     assert.equal(typeof require('@daags/core').State, 'function')
+    const { resource, createPager, createAutosave, connectPush } = require('@daags/async')
+    assert.ok(resource('read', [], () => 1) instanceof require('@daags/core').Entity)
+    for (const fn of [createPager, createAutosave, connectPush]) assert.equal(typeof fn, 'function')
     assert.equal(typeof require('@daags/vue').useView, 'function')
     assert.equal(typeof require('@daags/svelte').toStore, 'function')
     assert.equal(typeof require('@daags/hooks').useEntity, 'function')
@@ -68,6 +78,7 @@ try {
     import { createElement } from 'react'
     import { renderToStaticMarkup } from 'react-dom/server'
     import { createView, Entity, History, Mutation, State } from '@daags/core'
+    import { resource, createPager } from '@daags/async'
     import { effectScope } from 'vue'
     import { useView } from '@daags/vue'
     import { toStore } from '@daags/svelte'
@@ -83,6 +94,18 @@ try {
     assert.equal(Mutation, cjs.Mutation)
     assert.equal(State, cjs.State)
     const qty = new State('quantity', 2)
+    const doubled = resource('doubled', [qty], async ([q]) => q.getState() * 2)
+    assert.ok(doubled instanceof cjs.Entity)
+    doubled.mount()
+    await doubled.pendingPromise
+    assert.equal(doubled.getState(), 4)
+    doubled.unmount()
+    const pages = createPager('archive', {initial: 0, load: async n => n, next: () => undefined})
+    pages.state.mount()
+    assert.equal(await pages.load(), true)
+    assert.deepEqual(pages.state.getState().pages, [0])
+    assert.equal(Entity.registered.archive, pages.state)
+    pages.state.unmount()
     const cart = createView({ qty })
     const scope = effectScope()
     const current = scope.run(() => useView(cart))
@@ -129,6 +152,7 @@ try {
     join(cwd, 'consumer.mts'),
     `
     import { createView, Entity, Mutation, State, type HistoryEvent } from '@daags/core'
+    import { resource, createPager, createAutosave, connectPush } from '@daags/async'
     import { useView } from '@daags/vue'
     import { toStore } from '@daags/svelte'
     import type { Readable } from 'svelte/store'
@@ -136,6 +160,21 @@ try {
     import { StateGraph, type ReplayListener } from '@daags/visualizer'
     import { read, cjsNode, cjsState } from './consumer.cjs'
     const quantity = new State('quantity', 2)
+    const lookup = resource('label', [quantity, cjsState], async ([q, text], signal) =>
+      signal.aborted ? null : text.get() + q.get().toFixed())
+    const caption: string | null = lookup.getState()
+    const pager = createPager('orders', {
+      initial: 0, load: async (n, signal) => ({ id: n.toFixed() }), next: () => undefined
+    })
+    const id: string | undefined = pager.state.getState()?.pages[0].id
+    pager.load('previous')
+    // @ts-expect-error Only a numeric cursor can reset this pager.
+    pager.reset('bad')
+    createAutosave('quantitySave', quantity, {
+      prepare: n => n, save: async n => n.toFixed(),
+      received: (n, text) => n + text.length, failed: n => n
+    })
+    connectPush('delta', quantity, (send: (v: number) => void) => () => {}, (n, v) => n + v)
     const view = createView({ quantity, cjsState })
     const status = useView(view)
     const count: number | null = status.value.nodes.quantity.value
@@ -167,6 +206,8 @@ try {
     import { Entity, State } from '@daags/core'
     import { useEntity } from '@daags/hooks'
     import { StateGraph } from '@daags/visualizer'
+    import { resource } from '@daags/async'
+    export const fetched = resource('fetched', [], async () => 1)
     export const cjsNode = new Entity('cjs', [], () => 1)
     export const cjsState = new State('title', 'Cart')
     export const read = useEntity

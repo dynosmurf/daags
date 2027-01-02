@@ -4,8 +4,10 @@ import { declarations } from './declarations'
 
 // Adapters share the application's core and framework instances. In particular,
 // a bundled second core would have its own history and entity registry.
-export function adapter(dir: string, framework: 'vue' | 'svelte') {
-  const name = 'daags-' + framework
+export function adapter(dir: string, module: 'vue' | 'svelte' | 'async') {
+  const name = 'daags-' + module
+  const external =
+    module === 'async' ? ['@daags/core'] : ['@daags/core', module]
   return defineConfig({
     build: {
       sourcemap: true,
@@ -17,7 +19,7 @@ export function adapter(dir: string, framework: 'vue' | 'svelte') {
         formats: ['es', 'cjs', 'umd']
       },
       rollupOptions: {
-        external: ['@daags/core', framework],
+        external,
         output: { globals: { '@daags/core': 'daags-core', vue: 'Vue' } }
       }
     },

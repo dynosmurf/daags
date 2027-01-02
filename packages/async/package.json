@@ -1,0 +1,28 @@
+{
+  "name": "@daags/async",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "./dist/daags-async.cjs",
+  "module": "./dist/daags-async.es.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    "node": {
+      "types": "./dist/index.d.cts",
+      "default": "./dist/daags-async.cjs"
+    },
+    "types": "./dist/index.d.ts",
+    "default": "./dist/daags-async.es.js"
+  },
+  "scripts": {
+    "build": "vite build"
+  },
+  "devDependencies": {
+    "@daags/core": "workspace:*"
+  },
+  "files": [
+    "dist"
+  ],
+  "peerDependencies": {
+    "@daags/core": "workspace:*"
+  }
+}
