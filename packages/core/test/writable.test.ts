@@ -107,6 +107,19 @@ it('isolates caller references, edits, failed updates and historical objects', (
   record()
 })
 
+it('preserves scalar inputs and rejects symbols without changing the value', () => {
+  const input = new State<unknown>('input', null)
+  const stop = input.subscribe(() => {})
+  for (const value of [true, 0, NaN, BigInt(42), '', undefined, null]) {
+    input.set(value)
+    expect(input.get()).toBe(value)
+    expect(input.getState()).toBe(value)
+    expect(() => input.update(() => Symbol('unsupported'))).toThrow()
+    expect(input.get()).toBe(value)
+  }
+  stop()
+})
+
 it('rejects unsupported inputs before registration or replacement and stays a root', () => {
   expect(() => new State('x', () => 5)).toThrow()
   const x = new State<unknown>('x', 1)
