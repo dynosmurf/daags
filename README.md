@@ -1,6 +1,61 @@
 # DAAGS
 
-DAAGS (Directed Acyclic Async Graph State) connects named values in a dependency graph. Subscribing to an entity activates its parents. A derived value waits for pending inputs and updates when those inputs change. The last subscriber to leave releases that branch.
+DAAGS (Directed Acyclic Async Graph State) is a standalone state management library. A `State` holds an input, an `Entity` computes a value from its dependencies, and a `Mutation` groups writes into one named action. The same model runs in Node, plain HTML, React, Vue and Svelte.
+
+## Start with the state
+
+```ts
+import { Entity, Mutation, State } from '@daags/core'
+
+const quantity = new State('quantity', 2)
+const subtotal = new Entity(
+  'subtotal',
+  [quantity],
+  ([qty]) => qty.getState()! * 18
+)
+const add = new Mutation('add', [quantity], ({ quantity }) => {
+  quantity.update((n) => n + 1)
+})
+
+const stop = subtotal.subscribe(({ value }) => console.log(value)) // 36
+add.getFn()() // 54
+stop()
+quantity.get() // 3, even with no subscribers
+```
+
+- `set(next)` replaces an input. `update(fn)` and `get()` work with a copy of the latest input, including writes earlier in the same batch. Use synchronous, structured-cloneable data for writable roots. Keep promises in derived entities.
+- `subscribe(run)` activates the branch, immediately delivers its snapshot and returns an idempotent cleanup function. Each snapshot contains `value`, `status` and `error`. Treat published snapshots as read-only.
+- `getState()` reads the last published value. `getSnapshot()` also includes pending and error information. The last reader leaving clears those mounted snapshots. The input remains in memory until the model goes away. Persistence across reloads is up to the app.
+- A derived entity waits for pending parents, propagates errors and ignores superseded responses. Releasing the branch prevents late results from committing. The underlying network operation can still complete.
+- Entity keys are unique within one loaded copy of core. Use one shared copy for the app and the inspector. The registry and history are global to that copy, so independent apps or concurrent server requests need isolation.
+
+## Try the same cart in three views
+
+Use the Node version in `.nvmrc` and pnpm 10.2.0. From the repository root, run
+
+```sh
+pnpm install --frozen-lockfile
+pnpm --filter @daags/core build
+pnpm --filter example-state-app headless
+pnpm --filter example-state-app dev
+```
+
+Open the address printed by Vite. In Vue, add a bag. The HTML and Svelte views also update from $41 to $54 with one shared shipping quote. Select **Mutation** above **adjust**, click **Simulate push**, then press **Play**. **Back to live** shows four bags at $72. The service and push are simulated. **View code** shows the [model](examples/state-app/src/cart.ts) and each renderer. **Open graph** loads the optional React inspector.
+
+| Consumer                                            | Read state                                                                                                        | Cleanup                                        |
+| --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| [Plain HTML](examples/state-app/vanilla.js) or Node | `entity.subscribe(run)` from `@daags/core`                                                                        | Call the returned function                     |
+| [React](#read-and-update-state-in-react)            | `useEntity`, `useEntityState` and `useMutation` from `@daags/hooks`                                               | Hook unmount                                   |
+| [Vue](examples/state-app/src/Cart.vue)              | `useEntity`, `useEntityState` or `useView` from `@daags/vue` return read-only refs                                | Component or effect scope disposal             |
+| [Svelte](examples/state-app/src/Cart.svelte)        | `entityStore(entity)` for a value or `toStore(source, select?)` from `@daags/svelte` for a snapshot or projection | Svelte's `$store` syntax or manual unsubscribe |
+
+For a minimal browser example, open `/vanilla.html` on the demo server. You can also serve the repository root as static files after building core and open [the plain HTML page](examples/state-app/vanilla.html). Its import map points to the native ES module build.
+
+### Share a view and replay snapshots
+
+`createView({ quantity, subtotal })` from `@daags/core` shares one subscription per distinct entity. `view.subscribe(({ nodes, frame }) => ...)` receives consistent live snapshots after a batch. Pass `view.select` as the inspector's `onReplayFrame`. Selecting a historical frame changes what subscribers see. `view.select(null)` resumes live reads. A preview created directly on a frame starts no live requests.
+
+Use `view.run(add)` to reject edits during replay. Live pushes can still arrive. Direct calls to `set`, `update`, mutation functions and external effects bypass the view guard. See the [cart binding](examples/state-app/src/presentation.ts) and [development replay guide](#replay-the-app-in-development).
 
 ## Run the calendar and graph inspector
 
@@ -78,14 +133,13 @@ function DevApp() {
 - The live app stays mounted. A separate, read-only copy renders the selected snapshot. In that copy, `useEntity` and `useEntityState` read recorded values without mounting entities or starting requests. Missing nodes have a null value and idle status. Calling a function obtained from `useMutation` throws.
 - Only DAAGS state rewinds. Local React state, URLs, browser storage and servers stay live. The copy runs React effects, so keep connections outside the boundary and guard external work with `useReplayFrame()` (non-null inside the preview). Direct entity calls, network requests and storage writes bypass the hooks. For a view with its own side effects, pass a dedicated `preview` element as in [Relay](examples/chat-app/src/App.tsx).
 
-## Read and update state
+## Read and update state in React
 
 ```tsx
-import { Entity, Mutation } from '@daags/core'
+import { Entity, Mutation, State } from '@daags/core'
 import { useEntityState, useMutation } from '@daags/hooks'
 
-let id = 1
-const userId = new Entity('userId', [], () => id)
+const userId = new State('userId', 1)
 const name = new Entity('name', [userId], async ([user]) => {
   const response = await fetch(`/api/users/${user.getState()}`)
   if (!response.ok) {
@@ -93,9 +147,8 @@ const name = new Entity('name', [userId], async ([user]) => {
   }
   return response.text()
 })
-const nextUser = new Mutation('nextUser', [userId], (deps) => {
-  id++
-  deps.userId.refresh()
+const nextUser = new Mutation('nextUser', [userId], ({ userId }) => {
+  userId.update((id) => id + 1)
 })
 
 function User() {
@@ -151,4 +204,4 @@ pnpm build
 pnpm test:packages
 ```
 
-The last check packs all three libraries and exercises CommonJS, ES modules, React rendering and TypeScript outside the workspace.
+The last check packs all five libraries and exercises CommonJS, ES modules, React rendering, shared Vue and Svelte subscriptions, and TypeScript outside the workspace.

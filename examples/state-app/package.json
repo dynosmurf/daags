@@ -1,0 +1,30 @@
+{
+  "name": "example-state-app",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "headless": "node --experimental-strip-types headless.mjs"
+  },
+  "dependencies": {
+    "@daags/core": "workspace:*",
+    "@daags/svelte": "workspace:*",
+    "@daags/vue": "workspace:*",
+    "@daags/visualizer": "workspace:*",
+    "@fontsource-variable/dm-sans": "5.2.5",
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0",
+    "svelte": "5.64.0",
+    "vue": "3.5.49"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "5.1.1",
+    "@types/react": "^18.2.34",
+    "@types/react-dom": "^18.2.14",
+    "@vitejs/plugin-vue": "5.2.4",
+    "vite": "6.4.6"
+  }
+}

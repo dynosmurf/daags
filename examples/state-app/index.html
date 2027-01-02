@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#f7f7fb" />
+    <link rel="icon" href="./icon.svg" />
+    <link rel="stylesheet" href="./style.css" />
+    <title>State demo · DAAGS</title>
+  </head>
+  <body>
+    <header id="header">
+      <div class="wrap top">
+        <div class="brand">
+          <img src="./icon.svg" alt="" width="34" height="34" />DAAGS<span
+            class="divider"
+          ></span
+          ><span>State demo</span>
+        </div>
+        <button
+          type="button"
+          id="toggle-graph"
+          class="button ink"
+          aria-expanded="false"
+          aria-controls="inspector"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="m13.5 6 5 9m-13 0 5-9M8 18h8" />
+            <circle cx="12" cy="5" r="3" />
+            <circle cx="5" cy="18" r="3" />
+            <circle cx="19" cy="18" r="3" /></svg
+          ><span>Open graph</span>
+        </button>
+      </div>
+    </header>
+    <main class="wrap" id="layout">
+      <section id="experiment" aria-labelledby="title">
+        <div class="intro">
+          <div>
+            <h1 id="title">One cart, three views</h1>
+            <p id="lead">
+              DAAGS owns the cart. Change the quantity in any view to update all
+              three.
+            </p>
+          </div>
+          <button
+            class="button light"
+            id="view-model"
+            type="button"
+            aria-haspopup="dialog"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16" /></svg
+            >View code
+          </button>
+        </div>
+        <div id="toolbar">
+          <div id="views" role="group" aria-label="Visible frameworks">
+            <button type="button" data-mode="all" aria-pressed="true">
+              All three
+            </button>
+            <button type="button" data-mode="html" aria-pressed="false">
+              HTML
+            </button>
+            <button type="button" data-mode="vue" aria-pressed="false">
+              Vue
+            </button>
+            <button type="button" data-mode="svelte" aria-pressed="false">
+              Svelte
+            </button>
+          </div>
+          <div class="activity">
+            <span class="metric"
+              ><span id="live-count">2 bags</span> live<span class="dot">·</span
+              ><span id="quote-count">0 quotes</span></span
+            >
+            <button
+              type="button"
+              class="button light"
+              id="push"
+              title="Simulate a change coming from another tab, even during replay"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="m13 2-9 12h7l-1 8 10-13h-8z" /></svg
+              >Simulate push
+            </button>
+          </div>
+        </div>
+        <p id="error" role="alert" hidden></p>
+        <p id="mode" role="status" class="sr"></p>
+        <div id="cards">
+          <article class="card" id="html" aria-label="Vanilla HTML" hidden>
+            <header>
+              <h2>
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M2 1h20l-2 20-8 2-8-2z" fill="#e55425" />
+                  <path d="M12 3h8l-1.7 16.4L12 21z" fill="#ff7c3d" />
+                  <path
+                    d="M6.2 5.5h11.7l-.2 2.6h-8l.2 2.2h7.6l-.7 7.1-4.7 1.3-4.8-1.3-.3-3.7h2.6l.2 1.6 2.3.6 2.2-.6.3-2.5H7z"
+                    fill="white"
+                  /></svg
+                >Vanilla HTML
+              </h2>
+              <span class="badge">Live</span>
+            </header>
+            <div class="surface"></div>
+          </article>
+          <article class="card" id="vue" aria-label="Vue 3" hidden>
+            <header>
+              <h2>
+                <svg viewBox="0 0 26 24" aria-hidden="true">
+                  <path d="M.5 2h5l7.5 13L20.5 2h5L13 23.5Z" fill="#2aaf7e" />
+                  <path
+                    d="M5.5 2h4.9L13 6.6l2.6-4.6h4.9L13 15z"
+                    fill="#32495d"
+                  /></svg
+                >Vue 3
+              </h2>
+              <span class="badge">Live</span>
+            </header>
+            <div class="surface"></div>
+          </article>
+          <article class="card" id="svelte" aria-label="Svelte 5" hidden>
+            <header>
+              <h2>
+                <svg viewBox="0 0 24 26" aria-hidden="true">
+                  <path
+                    d="M20 9c3-4-2-10-7-7L5 7c-5 4-1 12 5 10l6-4"
+                    stroke="#fb4b15"
+                    stroke-width="3.6"
+                    fill="none"
+                    stroke-linecap="round"
+                    transform="translate(1 1) scale(.93)"
+                  />
+                  <path
+                    d="M4 17c-3 4 2 10 7 7l8-5c5-4 1-12-5-10l-6 4"
+                    stroke="#fb4b15"
+                    stroke-width="3.6"
+                    fill="none"
+                    stroke-linecap="round"
+                    transform="translate(1 1) scale(.93)"
+                  /></svg
+                >Svelte 5
+              </h2>
+              <span class="badge">Live</span>
+            </header>
+            <div class="surface"></div>
+          </article>
+        </div>
+        <section id="history" aria-label="Replay history">
+          <div class="split">
+            <h2>
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M3 4v6h6M3 10a9 9 0 1 1 1 7m8-10v5l3.5 2" /></svg
+              >Replay history
+            </h2>
+            <div class="frame-info">
+              <span id="step"></span
+              ><button type="button" class="follow" id="follow" disabled>
+                Live
+              </button>
+            </div>
+          </div>
+          <div class="transport" role="group" aria-label="Playback controls">
+            <button
+              type="button"
+              id="back"
+              aria-label="Previous frame"
+              title="Previous frame"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M6 5v14" />
+                <path d="M18 5 9 12l9 7z" fill="currentColor" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              id="play"
+              aria-label="Play"
+              title="Play the most recent change"
+            >
+              <span class="play-icon"
+                ><svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="m7 4 12 8-12 8z" fill="currentColor" /></svg></span
+              ><span class="pause-icon"
+                ><svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M9 5v14m6-14v14" stroke-width="4" /></svg
+              ></span>
+            </button>
+            <button
+              type="button"
+              id="forward"
+              aria-label="Next frame"
+              title="Next frame"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M18 5v14" />
+                <path d="m6 5 9 7-9 7z" fill="currentColor" />
+              </svg>
+            </button>
+            <input
+              type="range"
+              id="position"
+              aria-label="History frame"
+              min="1"
+              max="1"
+              value="1"
+            />
+          </div>
+          <div id="events" role="group" aria-label="Choose a frame"></div>
+          <p id="help">
+            Press Play to replay the latest change. Select a frame to start
+            there.
+          </p>
+        </section>
+        <p class="graph-help" hidden>
+          Turn on <strong>Replay app</strong> in the graph, then pick a frame.
+          Close the graph to return to the simple timeline.
+        </p>
+        <footer>
+          <span id="model-note"
+            >DAAGS calculates one shipping quote per quantity change.</span
+          >
+          <a href="./vanilla.html"
+            >Plain HTML example <span aria-hidden="true">↗</span></a
+          >
+        </footer>
+      </section>
+      <aside id="inspector" aria-label="DAAGS inspector" hidden>
+        <div class="split">
+          <h2>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="m13.5 6 5 9m-13 0 5-9M8 18h8" />
+              <circle cx="12" cy="5" r="3" />
+              <circle cx="5" cy="18" r="3" />
+              <circle cx="19" cy="18" r="3" /></svg
+            >State graph
+          </h2>
+          <button type="button" id="close-graph" aria-label="Close state graph">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="m6 6 12 12M18 6 6 18" />
+            </svg>
+          </button>
+        </div>
+        <div id="graph"></div>
+      </aside>
+    </main>
+    <dialog id="code" aria-labelledby="code-title">
+      <div class="split">
+        <h2 id="code-title">How the cart works</h2>
+        <button
+          id="dismiss-code"
+          type="button"
+          aria-label="Close code"
+          autofocus
+        >
+          ×
+        </button>
+      </div>
+      <div class="files" role="group" aria-label="Example files">
+        <button type="button" data-file="cart" aria-pressed="true">
+          Cart model
+        </button>
+        <button type="button" data-file="state" aria-pressed="false">
+          Writable state
+        </button>
+        <button type="button" data-file="dom" aria-pressed="false">
+          HTML adapter
+        </button>
+        <button type="button" data-file="vue" aria-pressed="false">
+          Vue adapter
+        </button>
+        <button type="button" data-file="svelte" aria-pressed="false">
+          Svelte adapter
+        </button>
+      </div>
+      <p class="summary" id="code-summary" aria-live="polite"></p>
+      <pre
+        tabindex="0"
+        aria-labelledby="filename"
+      ><code id="snippet"></code></pre>
+      <span id="filename"></span>
+    </dialog>
+    <template id="html-cart">
+      <div class="product">
+        <img class="art" src="./coffee.svg" width="96" height="96" alt="" />
+        <div>
+          <h3>Highland Roast</h3>
+          <p>Whole bean · 250 g</p>
+          <span>$18.00 / bag</span>
+        </div>
+      </div>
+      <div class="quantity">
+        <span>Quantity</span>
+        <div class="stepper">
+          <button type="button" aria-label="Remove a bag" data-remove>−</button>
+          <output aria-label="Bags" data-quantity>—</output>
+          <button type="button" aria-label="Add a bag" data-add>+</button>
+        </div>
+      </div>
+      <dl class="receipt">
+        <div>
+          <dt>Subtotal</dt>
+          <dd data-subtotal>—</dd>
+        </div>
+        <div>
+          <dt>Shipping</dt>
+          <dd data-shipping>—</dd>
+        </div>
+        <div>
+          <dt>Total</dt>
+          <dd data-total>—</dd>
+        </div>
+      </dl>
+    </template>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>
