@@ -8,6 +8,15 @@ export type ValueFn<T, D extends EntityDeps = EntityDeps> = (
   deps: D
 ) => T | Promise<T>
 
+export interface EntityOptions {
+  /** Skip the defensive copy only when the entire result stays immutable. */
+  immutable?: boolean
+  /** Keep the last committed value during pending and error states (default true). */
+  keepPrevious?: boolean
+  /** Called once when a pending calculation loses its right to commit. */
+  onCancel?: () => void
+}
+
 export interface EntitySnapshot<T> {
   readonly value: T | null
   readonly status: 'pending' | 'idle' | 'error'
@@ -466,12 +475,17 @@ export class Entity<
   public static registered: Record<string, AnyEntity> = Object.create(null)
   private static queued = new Map<AnyEntity, Trace>()
   private static changed = new Set<AnyEntity>()
-  private static mountEvents: [AnyEntity, 'mount' | 'unmount', Trace][] = []
+  private static mountEvents: [
+    AnyEntity,
+    'mount' | 'unmount',
+    Trace,
+    boolean
+  ][] = []
   private static batching = false
 
   private parents: D
   private valueFn: () => T | Promise<T>
-  private readonly immutable: boolean
+  private readonly options?: EntityOptions
   private children: EntityDeps = []
   private mounts = 0
   private indirectMounts = 0
@@ -496,8 +510,7 @@ export class Entity<
     public readonly key: K,
     parents: D,
     valueFn: ValueFn<T, D>,
-    // Opt in only when the result and everything it refers to stay immutable.
-    options?: { immutable?: boolean }
+    options?: EntityOptions
   ) {
     if (Object.hasOwn(Entity.registered, key)) {
       throw new Error(`Duplicate entity key: ${key}`)
@@ -505,7 +518,7 @@ export class Entity<
     if (new Set(parents).size !== parents.length) {
       throw new Error(`Duplicate parent of ${key}`)
     }
-    this.immutable = options?.immutable === true
+    this.options = options && { ...options }
     this.parents = [...parents] as D
     this.valueFn = () => valueFn([...this.parents] as D)
     for (const parent of parents) {
@@ -687,6 +700,8 @@ export class Entity<
       this.indirectMounts += delta
     }
     const first = delta === 1 && this.mounts === 1
+    const cancel =
+      !this.mounts && !!this.pendingPromise && !!this.options?.onCancel
     if (!this.isMounted()) {
       Entity.changed.delete(this)
       ++this.generation
@@ -706,7 +721,12 @@ export class Entity<
     if (first) {
       Entity.queued.set(this, trace)
     }
-    Entity.mountEvents.push([this, delta === 1 ? 'mount' : 'unmount', trace])
+    Entity.mountEvents.push([
+      this,
+      delta === 1 ? 'mount' : 'unmount',
+      trace,
+      cancel
+    ])
   }
 
   // Process a synchronous group of writes as a single update. Mark a node
@@ -744,7 +764,11 @@ export class Entity<
       Entity.changed.size
     ) {
       // The live queue also includes setup triggered by other mount observers.
-      for (const [node, type, trace] of Entity.mountEvents) {
+      for (const [node, type, trace, cancel] of Entity.mountEvents) {
+        // Run cancellation only after the whole branch released its inputs.
+        if (cancel) {
+          node.cancel()
+        }
         History.record(node, type, false, trace)
         node.notify(node.mountListeners, errors)
       }
@@ -795,6 +819,24 @@ export class Entity<
     this.handleParentChange()
   }
 
+  private cancel() {
+    try {
+      this.options?.onCancel?.()
+    } catch (error) {
+      reportObserverError(error)
+    }
+  }
+
+  private invalidate() {
+    const generation = ++this.generation
+    if (this.pendingPromise) {
+      this.pendingPromise = null
+      this.cancel()
+    }
+    // A cancellation listener can unmount or remount the branch.
+    return generation
+  }
+
   private evaluate(trace: Trace) {
     // Re-read direct inputs on every wakeup. This covers late attachment
     // and a blocked input settling without changing its value.
@@ -818,10 +860,12 @@ export class Entity<
       updateInspection(this)
     }
     if (failed || this.pendingParentCount) {
-      if (this.pendingPromise) {
-        ++this.generation
-        this.pendingPromise = null
+      if (this.pendingPromise || this.options?.keepPrevious === false) {
+        // Recompute after recovery even if the parent returns an equal value.
         this.parentVersions = null
+      }
+      if (this.pendingPromise && this.invalidate() !== this.generation) {
+        return
       }
       this.publish(trace, failed ? 'error' : 'pending', failed?.snapshot.error)
       return
@@ -845,8 +889,10 @@ export class Entity<
         versions[i] = this.parents[i].version
       }
     }
-    const generation = ++this.generation
-    this.pendingPromise = null
+    const generation = this.invalidate()
+    if (generation !== this.generation) {
+      return
+    }
     try {
       const result = this.valueFn()
       if (isPromiseLike(result)) {
@@ -869,6 +915,9 @@ export class Entity<
           } else {
             this.publish(attempt, 'pending')
           }
+        } else {
+          // The loader itself released its last mount.
+          this.cancel()
         }
       } else if (generation === this.generation) {
         this.commit(trace, result)
@@ -912,7 +961,7 @@ export class Entity<
   private commit(trace: Trace, value: T, async = false) {
     if (!isEqual(this.snapshot.value, value)) {
       const copy =
-        this.immutable ||
+        this.options?.immutable ||
         value === null ||
         (typeof value !== 'object' && typeof value !== 'function')
           ? value
@@ -933,7 +982,16 @@ export class Entity<
     async = false
   ) {
     if (status !== this.snapshot.status || error !== this.snapshot.error) {
-      this.snapshot = { ...this.snapshot, status, error }
+      let value = this.snapshot.value
+      if (
+        status !== 'idle' &&
+        this.options?.keepPrevious === false &&
+        value !== null
+      ) {
+        value = null
+        this.version++
+      }
+      this.snapshot = { value, status, error }
       Entity.changed.add(this)
       History.record(
         this,

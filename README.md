@@ -30,6 +30,10 @@ quantity.get() // 3, even with no subscribers
 - A derived entity waits for pending parents, propagates errors and ignores superseded responses. Releasing the branch prevents late results from committing. The underlying network operation can still complete.
 - Entity keys are unique within one loaded copy of core. Use one shared copy for the app and the inspector. The registry and history are global to that copy, so independent apps or concurrent server requests need isolation.
 
+## Optional async helpers
+
+Use [`@daags/async`](packages/async/README.md) for cancellable reads, cursor pagination, debounced writes and push subscriptions. The helpers use the same core graph and require no UI framework. The [calendar](examples/calendar-app/src/entities.ts) uses `resource` to abort superseded month requests. The cart works with core alone.
+
 ## Try the same cart in three views
 
 Use the Node version in `.nvmrc` and pnpm 10.2.0. From the repository root, run
@@ -211,4 +215,4 @@ pnpm build
 pnpm test:packages
 ```
 
-The last check packs all five libraries and exercises CommonJS, ES modules, React rendering, shared Vue and Svelte subscriptions, and TypeScript outside the workspace.
+The last check packs all six libraries and exercises CommonJS, ES modules, React rendering, shared Vue and Svelte subscriptions, and TypeScript outside the workspace.

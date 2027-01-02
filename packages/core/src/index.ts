@@ -4,6 +4,7 @@ export { createView, readSnapshot } from './view'
 export type { View, ViewSnapshot } from './view'
 export type {
   EntityDeps,
+  EntityOptions,
   EntitySnapshot,
   HistoryEvent,
   HistoryOrigin,

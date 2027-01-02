@@ -92,6 +92,9 @@ importers:
 
   examples/calendar-app:
     dependencies:
+      '@daags/async':
+        specifier: workspace:*
+        version: link:../../packages/async
       '@daags/core':
         specifier: workspace:*
         version: link:../../packages/core
@@ -224,6 +227,12 @@ importers:
       vite:
         specifier: 6.4.6
         version: 6.4.6(@types/node@20.17.17)(jiti@1.21.7)(yaml@2.7.0)
+
+  packages/async:
+    devDependencies:
+      '@daags/core':
+        specifier: workspace:*
+        version: link:../core
 
   packages/core:
     dependencies:

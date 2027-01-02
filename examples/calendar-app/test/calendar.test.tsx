@@ -163,6 +163,30 @@ function delayedResponse() {
   }
 }
 
+it('cancels superseded month reads and ignores responses from a transport that kept running', async () => {
+  const { unmount } = render(<App />)
+  await screen.findByText('April 2026')
+  const may = delayedResponse()
+  const next = screen.getByRole('button', { name: 'Next' })
+  fireEvent.click(next)
+  const maySignal = request.mock.calls.at(-1)?.[1]?.signal
+  expect(maySignal?.aborted).toBe(false)
+  const june = delayedResponse()
+  fireEvent.click(next)
+  expect(maySignal?.aborted).toBe(true)
+  const juneSignal = request.mock.calls.at(-1)?.[1]?.signal
+  expect(juneSignal?.aborted).toBe(false)
+  await may([])
+  expect(currentMonthEvents.getSnapshot()).toMatchObject({
+    status: 'pending',
+    value: null
+  })
+  unmount()
+  expect(juneSignal?.aborted).toBe(true)
+  await june([])
+  expect(currentMonthEvents.getState()).toBeNull()
+})
+
 it.each(['before', 'after'])(
   'creates on the selected day when saving %s the new month loads',
   async (timing) => {

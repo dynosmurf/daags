@@ -1,3 +1,4 @@
+import { resource } from '@daags/async'
 import { Entity, History, Mutation, State } from '@daags/core'
 import {
   ICalDate,
@@ -119,18 +120,18 @@ const calendarAPI = new Entity('calendarApi' as const, [], () => {})
 
 /* calendars */
 
-async function getCalendars(): Promise<ICalendar[]> {
-  const response = await fetch('/api/calendars')
+async function getCalendars(signal: AbortSignal): Promise<ICalendar[]> {
+  const response = await fetch('/api/calendars', { signal })
   if (!response.ok) {
     throw new Error('Failed to load calendars')
   }
   return response.json()
 }
 
-export const calendars = new Entity(
-  'calendars' as const,
+export const calendars = resource(
+  'calendars',
   [calendarAPI, auth],
-  getCalendars
+  (_, signal) => getCalendars(signal)
 )
 
 // In-flight writes are UI state. Only successful writes invalidate the event list.
@@ -269,13 +270,15 @@ export const setActiveMonth = new Mutation(
 
 const getEvents = async (
   calendarId: string | null,
-  activeMonth: ICalMonth | null
+  activeMonth: ICalMonth | null,
+  signal: AbortSignal
 ) => {
   if (!calendarId || !activeMonth) {
     return null
   }
   const response = await fetch(
-    `/api/calendar/${calendarId}/events?activeMonth=${activeMonth.year}-${activeMonth.month}`
+    `/api/calendar/${calendarId}/events?activeMonth=${activeMonth.year}-${activeMonth.month}`,
+    { signal }
   )
   if (!response.ok) {
     throw new Error('Failed to load events')
@@ -294,12 +297,11 @@ const getEvents = async (
   }))
 }
 
-export const currentMonthEvents = new Entity(
-  'currentMonthEvents' as const,
+export const currentMonthEvents = resource(
+  'currentMonthEvents',
   [calendarId, activeMonth, eventRevision, auth],
-  (deps) => {
-    return getEvents(deps[0].getState(), deps[1].getState())
-  }
+  ([calendar, month], signal) =>
+    getEvents(calendar.getState(), month.getState(), signal)
 )
 
 /* activeDate */
