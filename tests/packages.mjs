@@ -59,7 +59,7 @@ try {
     import { createElement } from 'react'
     import { renderToStaticMarkup } from 'react-dom/server'
     import { Entity, History, Mutation } from '@daags/core'
-    import { useEntity } from '@daags/hooks'
+    import { ReplayBoundary, useEntity } from '@daags/hooks'
     import { StateGraph } from '@daags/visualizer'
     import { createRequire } from 'node:module'
 
@@ -82,16 +82,34 @@ try {
     assert.match(renderToStaticMarkup(createElement(StateGraph)), /child/)
     const inspector = require('@daags/visualizer').StateGraph
     assert.match(renderToStaticMarkup(createElement(inspector)), /consumer/)
+    // A CommonJS child must see the ESM parent's read-only frame.
+    const hooks = require('@daags/hooks')
+    const frame = { id: 1, hasSnapshot: true, snapshot: History.capture() }
+    value++
+    node.refresh()
+    function Child() {
+      return createElement('output', null, hooks.useEntity(child))
+    }
+    const replay = createElement(ReplayBoundary, {
+      frame,
+      preview: createElement(Child),
+      children: 'Live'
+    })
+    assert.match(renderToStaticMarkup(replay), /<output>4</)
+    assert.equal(child.getState(), 6)
   `
   )
   writeFileSync(
     join(cwd, 'consumer.mts'),
     `
-    import { Entity } from '@daags/core'
-    import { useEntity } from '@daags/hooks'
-    import { StateGraph } from '@daags/visualizer'
+    import { Entity, type HistoryEvent } from '@daags/core'
+    import { ReplayBoundary, useEntity, useReplayFrame } from '@daags/hooks'
+    import { StateGraph, type ReplayListener } from '@daags/visualizer'
     import { read, cjsNode } from './consumer.cjs'
     const n = new Entity('n', [], async () => 42)
+    const onReplayFrame: ReplayListener = (frame: HistoryEvent | null) => {}
+    const view = (frame: ReturnType<typeof useReplayFrame>): Parameters<typeof ReplayBoundary>[0] =>
+      ({ frame, children: null })
     const useValue = (): number | null => useEntity(n)
     const useCjs = (): number | null => read(n)
     const useEsm = (): number | null => useEntity(cjsNode)

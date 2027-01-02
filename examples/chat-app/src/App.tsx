@@ -1,11 +1,17 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { Network, X } from 'lucide-react'
-import { History } from '@daags/core'
-import { useEntity, useEntityState, useMutation } from '@daags/hooks'
+import { History, type HistoryEvent } from '@daags/core'
+import {
+  ReplayBoundary,
+  useEntity,
+  useEntityState,
+  useMutation
+} from '@daags/hooks'
 import {
   activeChat,
   chooseChat,
   connect,
+  outbox,
   roomId,
   viewer,
   workspace,
@@ -39,6 +45,44 @@ const StateGraph = lazy(async () => {
   }
 })
 
+// Render the same inbox and thread without starting another connection,
+// mounting another inspector or exposing the live composer's draft.
+function RecordedChat() {
+  const me = useEntity(viewer)
+  const active = useEntity(activeChat)
+  const data = useEntityState(workspace)
+  const queue = useEntity(outbox)
+  const drafts = useRef(new Map<string, Draft>())
+  if (data.status === 'error') {
+    return <p className="replay-placeholder">Chat storage was unavailable.</p>
+  }
+  if (!active || !me || !active.members.includes(me)) {
+    return <p className="replay-placeholder">Opening chats…</p>
+  }
+  const pending = new Set(
+    queue
+      ?.filter(
+        ({ chatId, message }) => chatId === active.id && message.author === me
+      )
+      .map(({ message }) => message.id)
+  )
+  return (
+    <>
+      <Inbox me={me} active={active.id} open={() => {}} />
+      <Thread
+        replayPending={pending}
+        chat={active}
+        me={me}
+        drafts={drafts.current}
+        jump={null}
+        back={() => {}}
+        graph
+        toggleGraph={() => {}}
+      />
+    </>
+  )
+}
+
 export function App() {
   useEffect(connect, [])
   // Record the session from first mount, but only load D3 when requested.
@@ -49,6 +93,8 @@ export function App() {
   const data = useEntityState(workspace)
   const select = useMutation(chooseChat)
   const [graph, setGraph] = useState(false)
+  const [frame, setFrame] = useState<HistoryEvent | null>(null)
+  const preview = graph ? frame : null
   const [jump, setJump] = useState<{ chatId: string; id: string } | null>(null)
   const drafts = useRef(new Map<string, Draft>())
 
@@ -78,24 +124,28 @@ export function App() {
   return (
     <main
       className={
-        'relay' + (requested ? ' has-room' : '') + (graph ? ' graph-open' : '')
+        'relay' +
+        (requested ? ' has-room' : '') +
+        (graph ? ' graph-open' : '') +
+        (preview ? ' replaying' : '')
       }
     >
       <h1 className="screen-reader-title">Relay chat</h1>
-      <Inbox me={me} active={active.id} open={open} />
-      <Thread
-        key={me + '/' + active.id}
-        chat={active}
-        me={me}
-        drafts={drafts.current}
-        jump={jump}
-        back={() => {
-          select(null)
-          setJump(null)
-        }}
-        graph={graph}
-        toggleGraph={() => setGraph(!graph)}
-      />
+      <ReplayBoundary frame={preview} preview={<RecordedChat />}>
+        <Inbox me={me} active={active.id} open={open} />
+        <Thread
+          chat={active}
+          me={me}
+          drafts={drafts.current}
+          jump={jump}
+          back={() => {
+            select(null)
+            setJump(null)
+          }}
+          graph={graph}
+          toggleGraph={() => setGraph(!graph)}
+        />
+      </ReplayBoundary>
       {graph && (
         <section
           aria-label="DAAGS state graph"
@@ -125,7 +175,7 @@ export function App() {
               </p>
             }
           >
-            <StateGraph initialNode="timeline" />
+            <StateGraph initialNode="timeline" onReplayFrame={setFrame} />
           </Suspense>
         </section>
       )}

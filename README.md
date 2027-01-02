@@ -46,6 +46,38 @@ In Relay, send a message and open **State graph**. Press the play icon beside **
 - Select a node to pin its details, then compare **Before** and **After** when its value changes. **Unpin** follows the event again. Use **+** to zoom in and the percentage to fit the graph.
 - Click **Live** to freeze the current frame or **Follow Latest** to resume following new events. If your frame expires, the viewer returns to live state.
 
+## Replay the app in development
+
+In either demo, turn on **Replay app** in the inspector. In Relay, select **mutation sendMessage** and press **Play**. The conversation rewinds to just before the send, then shows the pending message, delivery and simulated reply alongside the graph. Pause or step through individual frames. **Follow Latest** returns to the live app, including any unsent draft and messages that arrived during replay. Turn off **Replay app** to keep inspecting the graph alone.
+
+To add the middleware to a React development entry point, pass the inspector’s selected frame to `ReplayBoundary`. Keep the inspector outside the boundary so it stays interactive.
+
+```tsx
+import { useState } from 'react'
+import type { HistoryEvent } from '@daags/core'
+import { ReplayBoundary } from '@daags/hooks'
+import { WithVisualization } from '@daags/visualizer'
+import App from './App'
+
+function DevApp() {
+  const [frame, setFrame] = useState<HistoryEvent | null>(null)
+  return (
+    <WithVisualization
+      onReplayFrame={setFrame}
+      mainContent={
+        <ReplayBoundary frame={frame}>
+          <App />
+        </ReplayBoundary>
+      }
+    />
+  )
+}
+```
+
+- A standalone `StateGraph` also accepts `onReplayFrame`. The control appears only when you supply this prop and starts off. The inspector reports `null` when returning to live, closing the inspector or losing the selected frame from history.
+- The live app stays mounted. A separate, read-only copy renders the selected snapshot. In that copy, `useEntity` and `useEntityState` read recorded values without mounting entities or starting requests. Missing nodes have a null value and idle status. Calling a function obtained from `useMutation` throws.
+- Only DAAGS state rewinds. Local React state, URLs, browser storage and servers stay live. The copy runs React effects, so keep connections outside the boundary and guard external work with `useReplayFrame()` (non-null inside the preview). Direct entity calls, network requests and storage writes bypass the hooks. For a view with its own side effects, pass a dedicated `preview` element as in [Relay](examples/chat-app/src/App.tsx).
+
 ## Read and update state
 
 ```tsx

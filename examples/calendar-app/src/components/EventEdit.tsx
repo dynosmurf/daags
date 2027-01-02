@@ -8,11 +8,12 @@ import {
   eventAPI,
   isEventPending
 } from '../entities'
-import { useEntity, useMutation } from '@daags/hooks'
+import { useEntity, useMutation, useReplayFrame } from '@daags/hooks'
 import { Spinner } from './ui/Spinner'
 
 export function EventEdit({ editor }: { editor: EventEditor }) {
   const isNew = editor.mode === 'create'
+  const prefix = useReplayFrame() ? 'preview-' : ''
   const close = useMutation(closeEditor)
   const createEvent = useMutation(createEventMutation)
   const updateEvent = useMutation(updateEventMutation)
@@ -103,12 +104,15 @@ export function EventEdit({ editor }: { editor: EventEditor }) {
           </div>
 
           <div className="py-2">
-            <label htmlFor="start-time" className="font-thin text-sm">
+            <label
+              htmlFor={prefix + 'start-time'}
+              className="font-thin text-sm"
+            >
               Start Time
             </label>
             <div>
               <input
-                id="start-time"
+                id={prefix + 'start-time'}
                 type="time"
                 value={getTime(localEvent.startTime)}
                 onChange={(e) =>
@@ -121,12 +125,12 @@ export function EventEdit({ editor }: { editor: EventEditor }) {
             </div>
           </div>
           <div className="py-2">
-            <label htmlFor="end-time" className="font-thin text-sm">
+            <label htmlFor={prefix + 'end-time'} className="font-thin text-sm">
               End Time
             </label>
             <div>
               <input
-                id="end-time"
+                id={prefix + 'end-time'}
                 type="time"
                 value={getTime(localEvent.endTime)}
                 onChange={(e) =>

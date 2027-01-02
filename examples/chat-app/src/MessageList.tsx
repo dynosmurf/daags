@@ -1,5 +1,5 @@
 import { memo, useState } from 'react'
-import { useMutation } from '@daags/hooks'
+import { useMutation, useReplayFrame } from '@daags/hooks'
 import {
   Bookmark,
   BookmarkCheck,
@@ -38,6 +38,7 @@ export const MessageList = memo(function MessageList({
   setError
 }: Props) {
   const react = useMutation(reactToMessage)
+  const replaying = !!useReplayFrame()
   const resolve = useMutation(resolveSend)
   const [photo, setPhoto] = useState<Message['image']>()
   const [menu, setMenu] = useState<string>()
@@ -79,7 +80,7 @@ export const MessageList = memo(function MessageList({
           </div>
         )}
         <article
-          id={'msg-' + message.id}
+          id={replaying ? undefined : 'msg-' + message.id}
           className={
             'message' +
             (mine ? ' mine' : '') +

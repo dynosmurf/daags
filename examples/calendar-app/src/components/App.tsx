@@ -11,11 +11,17 @@ import {
   setCalendarId,
   activeEvent
 } from '../entities'
-import { useEntity, useEntityState, useMutation } from '@daags/hooks'
+import {
+  useEntity,
+  useEntityState,
+  useMutation,
+  useReplayFrame
+} from '@daags/hooks'
 import { Spinner } from './ui/Spinner'
 
 function App() {
   const activeDateVal = useEntity(activeDate)
+  const replaying = !!useReplayFrame()
   const selected = useEntityState(activeEvent)
   const activeEventVal = selected.status === 'idle' ? selected.value : null
   const editor = useEntity(editingActiveEvent)
@@ -25,13 +31,13 @@ function App() {
 
   const pane = useRef<HTMLDivElement>(null)
   useEffect(() => {
-    if (pane.current) {
+    if (pane.current && !replaying) {
       pane.current.scrollTop = 0
       if (window.innerWidth < 1024) {
         pane.current.scrollIntoView({ block: 'start' })
       }
     }
-  }, [activeDateVal, activeEventVal, editor])
+  }, [activeDateVal, activeEventVal, editor, replaying])
 
   if (status === 'error') {
     return (
@@ -53,6 +59,11 @@ function App() {
       ref={pane}
       className="relative bg-white lg:h-screen lg:overflow-y-auto"
     >
+      {replaying && (
+        <p className="bg-emerald-50 text-emerald-800 py-2 px-4 text-sm font-semibold">
+          App replay · Read only
+        </p>
+      )}
       {!isLoaded && <Spinner />}
       {isLoaded && !activeCalendarVal && (
         <div className="flex items-center justify-center min-h-screen">

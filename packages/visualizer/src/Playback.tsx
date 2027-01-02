@@ -1,5 +1,12 @@
 import { History, type HistoryEvent } from '@daags/core'
-import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore
+} from 'react'
 
 export function eventKey(event: HistoryEvent) {
   if (event.type === 'mutation') {
@@ -160,7 +167,62 @@ export function usePlayback() {
 
 export type Playback = ReturnType<typeof usePlayback>
 
-export function Controls({ playback }: { playback: Playback }) {
+export type ReplayListener = (frame: HistoryEvent | null) => void
+
+const useFrameEffect =
+  typeof window === 'undefined' ? useEffect : useLayoutEffect
+
+function AppReplay({
+  playback,
+  onFrame
+}: {
+  playback: Playback
+  onFrame: ReplayListener
+}) {
+  const [enabled, setEnabled] = useState(false)
+  const frame = enabled && !playback.live ? playback.frame ?? null : null
+  // Parent renders can replace an inline listener. Publish only cursor
+  // transitions, so a listener can safely update its owner's state.
+  const listener = useRef(onFrame)
+  useFrameEffect(() => {
+    listener.current = onFrame
+  }, [onFrame])
+  useFrameEffect(() => {
+    listener.current(frame)
+  }, [frame])
+  // Closing an inspector must never strand its owner in a preview.
+  useFrameEffect(() => () => listener.current(null), [])
+
+  let hint = 'Graph only'
+  if (enabled) {
+    hint = frame ? 'Read-only preview' : 'Select a frame or press Play'
+  }
+  return (
+    <div className="dv-app-replay" data-preview={!!frame}>
+      <button
+        type="button"
+        aria-pressed={enabled}
+        title="Show the selected snapshot in the app"
+        onClick={() => setEnabled(!enabled)}
+      >
+        <svg viewBox="0 0 20 20" aria-hidden="true">
+          <rect x="2" y="3" width="16" height="11" rx="2" />
+          <path d="M10 14v3m-4 0h8" />
+        </svg>
+        Replay app
+      </button>
+      <span role="status">{hint}</span>
+    </div>
+  )
+}
+
+export function Controls({
+  playback,
+  onReplayFrame
+}: {
+  playback: Playback
+  onReplayFrame?: ReplayListener
+}) {
   const markers = useId()
   const { events, frame, index, live, playing, speed, setSpeed, seek, toggle } =
     playback
@@ -171,6 +233,9 @@ export function Controls({ playback }: { playback: Playback }) {
   const showType = frame?.origin === 'derived' || frame?.origin === 'direct'
   return (
     <div className="dv-controls" role="group" aria-label="History playback">
+      {onReplayFrame && (
+        <AppReplay playback={playback} onFrame={onReplayFrame} />
+      )}
       <div className="dv-readout">
         <div
           className="dv-frame"

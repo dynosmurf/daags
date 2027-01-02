@@ -74,7 +74,7 @@ export const savedMessages = new Entity(
 export type Row = Message & { delivery?: 'sending' | 'failed' }
 type Pending = { chatId: string; message: Message; failed: boolean }
 const pending = new Map<string, Pending>()
-const outbox = new Entity('outbox', [], () => [...pending.values()])
+export const outbox = new Entity('outbox', [], () => [...pending.values()])
 
 export const timeline = new Entity(
   'timeline',

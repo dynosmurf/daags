@@ -9,7 +9,8 @@ import {
   within
 } from '@testing-library/react'
 import type { Window } from 'happy-dom'
-import { History } from '@daags/core'
+import { History, type HistoryEvent } from '@daags/core'
+import { ReplayBoundary } from '@daags/hooks'
 import App from '../src/components/App'
 import { seedEvents } from '../src/api'
 import { CalMonth, getDaysInMonth, parseDay, parseMonth } from '../src/dates'
@@ -335,3 +336,53 @@ it.each(['PUT', 'DELETE'])(
     }
   }
 )
+
+it('previews past months and pending requests without navigating or replacing a draft', async () => {
+  const stop = History.subscribe(() => {})
+  const demo = (frame: HistoryEvent | null) => (
+    <ReplayBoundary frame={frame}>
+      <App />
+    </ReplayBoundary>
+  )
+  try {
+    const view = render(demo(null))
+    await screen.findByText('Add Event')
+    const april = History.events.at(-1)!
+    History.clear()
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    await screen.findByText('May 2026')
+    await act(async () => {})
+    const loading = History.events.find(
+      (event) =>
+        event.type === 'get' && event.entity.key === 'currentMonthEvents'
+    )!
+    fireEvent.click(screen.getByRole('button', { name: 'May 10, 2026' }))
+    fireEvent.click(await screen.findByText('Add Event'))
+    const title = screen.getByPlaceholderText('Title')
+    fireEvent.change(title, { target: { value: 'Unsent draft' } })
+    const editor = History.events.at(-1)!
+    const address = window.location.href
+    const count = History.events.length
+    request.mockClear()
+    view.rerender(demo(april))
+    const preview = within(
+      document.querySelector<HTMLElement>('[data-daags-replay]')!
+    )
+    expect(preview.getByText('April 2026')).toBeTruthy()
+    fireEvent.click(preview.getByText('Next'))
+    view.rerender(demo(loading))
+    expect(preview.getByText('Loading events…')).toBeTruthy()
+    view.rerender(demo(editor))
+    expect(preview.getByPlaceholderText<HTMLInputElement>('Title').value).toBe(
+      ''
+    )
+    expect(document.querySelectorAll('#start-time')).toHaveLength(1)
+    view.rerender(demo(null))
+    expect(screen.getByDisplayValue('Unsent draft')).toBe(title)
+    expect(window.location.href).toBe(address)
+    expect(request).not.toHaveBeenCalled()
+    expect(History.events).toHaveLength(count)
+  } finally {
+    stop()
+  }
+})
