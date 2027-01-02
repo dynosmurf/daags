@@ -168,7 +168,10 @@ it('stores reactions and bookmarks per message and profile', async () => {
 it('does not mark later arrivals read when an older read receipt finishes', async () => {
   pick('nina')
   const count = activeChat.getState()!.messages.length
+  const rows = timeline.getState()
   await markRead.getFn()('nina', count)
+  expect(activeChat.getState()!.read.alex).toBe(count)
+  expect(timeline.getState()).toBe(rows)
   await markRead.getFn()('nina', count - 1)
   const chat = activeChat.getState()!
   expect(unread(chat, 'alex')).toBe(0)
@@ -290,4 +293,34 @@ it('shares frozen messages across projections while older frames keep their own 
   } finally {
     stop()
   }
+})
+
+it('distinguishes equal reloads, middle edits and replacements at the same length', async () => {
+  // A storage transaction in another tab is visible on the next read.
+  const reload = () => markRead.getFn()('weekend', 0)
+  const original = timeline.getState()!
+  const room = activeChat.getState()
+  const list = inbox.getState()
+  await reload()
+  expect(activeChat.getState()).toBe(room)
+  expect(timeline.getState()).toBe(original)
+  expect(inbox.getState()).toBe(list)
+
+  await edit(({ chats }) => {
+    chats[0].messages[1].text = 'Edited in another tab'
+  })
+  await reload()
+  expect(original[1].text).not.toBe('Edited in another tab')
+  expect(timeline.getState()![1].text).toBe('Edited in another tab')
+  expect(
+    inbox.getState()!.find(({ chat }) => chat.id === 'weekend')!.chat
+  ).toBe(activeChat.getState())
+
+  await edit(({ chats }) => {
+    chats[0].messages.at(-1)!.id = 'replacement'
+  })
+  await reload()
+  expect(timeline.getState()).toHaveLength(original.length)
+  expect(timeline.getState()!.at(-1)!.id).toBe('replacement')
+  expect(original.at(-1)!.id).not.toBe('replacement')
 })
