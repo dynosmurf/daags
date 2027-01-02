@@ -51,9 +51,11 @@ export class Recording {
   }
 
   attach(event: HistoryEvent) {
-    const blocks = this.blocks.slice()
     // Positions are append-only. A key added later has no entry in these blocks.
-    indexes.set(event, { blocks, positions: this.positions })
+    indexes.set(event, {
+      blocks: this.blocks.slice(),
+      positions: this.positions
+    })
     event.hasSnapshot = true
     let snapshot: HistoryEvent['snapshot'] | undefined
     // Most events only need a label. Build the public key index once, on
@@ -62,7 +64,13 @@ export class Recording {
       enumerable: true,
       configurable: true,
       get() {
-        return (snapshot ??= materialize(blocks))
+        if (!snapshot) {
+          snapshot = materialize(indexes.get(event)!.blocks)
+          // Single-node reads can now use the plain snapshot. Let this frame's
+          // compact index go even if a caller retains the event indefinitely.
+          indexes.delete(event)
+        }
+        return snapshot
       }
     })
   }
