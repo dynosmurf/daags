@@ -182,6 +182,105 @@ it('preserves reference equality for equal values and updates date-only edits', 
   expect(ms.getState()).toBe(time)
 })
 
+it('can decide equality without traversing an immutable result', () => {
+  const read = vi.fn(() => 1)
+  const value = () =>
+    Object.freeze({
+      get nested() {
+        return read()
+      }
+    })
+  let result = value()
+  const item = new Entity('item', [], () => result, {
+    immutable: true,
+    equals: Object.is
+  })
+  const run = vi.fn()
+  const stop = item.subscribe(run)
+  item.refresh()
+  expect(run).toHaveBeenCalledTimes(1)
+  result = value()
+  item.refresh()
+  expect(run).toHaveBeenCalledTimes(2)
+  expect(item.getState()).toBe(result)
+  expect(read).not.toHaveBeenCalled()
+  stop()
+})
+
+it('can reuse a version or defer to deep equality without losing copy protection', () => {
+  let data = { version: 1, items: [1] }
+  const item = new Entity('item', [], () => data, {
+    equals: (a, b) =>
+      a.version && b.version ? a.version === b.version : undefined
+  })
+  const compute = vi.fn(() => item.getState()!.items[0])
+  const child = new Entity('child', [item], compute)
+  child.mount()
+  const first = item.getState()
+  const revision = History.getRevision()
+  data = { version: 1, items: [2] }
+  item.refresh()
+  expect(item.getState()).toBe(first)
+  expect(compute).toHaveBeenCalledTimes(1)
+  expect(History.getRevision()).toBe(revision)
+  data = { version: 2, items: [3] }
+  item.refresh()
+  data.items[0] = 4
+  expect(item.getState()!.items).toEqual([3])
+  expect(child.getState()).toBe(3)
+  data = { version: 0, items: [4] }
+  item.refresh()
+  const unversioned = item.getState()
+  item.refresh()
+  expect(item.getState()).toBe(unversioned)
+  data.items[0] = 5
+  item.refresh()
+  expect(child.getState()).toBe(5)
+  child.unmount()
+})
+
+it('never hides clearing or restoring a value behind a comparator', () => {
+  let value: number | null = 1
+  const equals = vi.fn(() => true)
+  const item = new Entity('item', [], () => value, { equals })
+  item.mount()
+  expect(item.getState()).toBe(1)
+  value = null
+  item.refresh()
+  expect(item.getState()).toBeNull()
+  value = 2
+  item.refresh()
+  expect(item.getState()).toBe(2)
+  expect(equals).not.toHaveBeenCalled()
+  item.unmount()
+})
+
+it('discards a comparison that releases the branch, including an async failure', async () => {
+  let value: number | Promise<number> = 1
+  const item: Entity<number, string> = new Entity('item', [], () => value, {
+    equals() {
+      item.unmount()
+      if (value instanceof Promise) {
+        throw Error('released')
+      }
+      return false
+    }
+  })
+  item.mount()
+  value = 2
+  item.refresh()
+  expect(item.getState()).toBeNull()
+  item.mount()
+  value = Promise.resolve(3)
+  item.refresh()
+  await item.pendingPromise
+  expect(item.getSnapshot()).toEqual({
+    value: null,
+    status: 'idle',
+    error: null
+  })
+})
+
 it('rejects duplicate keys and cycles and maintains both directions of an edge', () => {
   const a = new Entity('a', [], () => 1)
   const b = new Entity('b', [], () => 2)

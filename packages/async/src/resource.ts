@@ -5,7 +5,7 @@ export function resource<T, K extends string, const D extends EntityDeps>(
   key: K,
   parents: D,
   read: (parents: D, signal: AbortSignal) => T | Promise<T>,
-  options?: Pick<EntityOptions, 'keepPrevious' | 'immutable'>
+  options?: Pick<EntityOptions<T>, 'keepPrevious' | 'immutable' | 'equals'>
 ) {
   let controller: AbortController | undefined
   return new Entity<T, K, D>(
@@ -32,6 +32,7 @@ export function resource<T, K extends string, const D extends EntityDeps>(
     {
       keepPrevious: options?.keepPrevious ?? false,
       immutable: options?.immutable,
+      equals: options?.equals,
       onCancel() {
         const pending = controller
         controller = undefined

@@ -7,6 +7,7 @@ import {
   person,
   toggle,
   unread,
+  type Chat,
   type Message,
   type Workspace
 } from './model'
@@ -46,6 +47,20 @@ export const workspace = new Entity(
   immutable
 )
 
+// Storage returns fresh objects even for unchanged rooms. Only use these
+// checks to prove a change. Matching IDs can still hide edits and reactions.
+function changedTail(a: Message[], b: Message[]) {
+  return a.length !== b.length || a.at(-1)?.id !== b.at(-1)?.id
+}
+
+function changedRoom(a: Chat, b: Chat) {
+  return (
+    a.id !== b.id ||
+    changedTail(a.messages, b.messages) ||
+    a.members.some((id) => a.read[id] !== b.read[id])
+  )
+}
+
 export const inbox = new Entity(
   'inbox',
   [workspace, viewer],
@@ -57,7 +72,21 @@ export const inbox = new Entity(
       .sort((a, b) => lastActivity(b) - lastActivity(a))
       .map((chat) => ({ chat, unread: unread(chat, me) }))
   },
-  immutable
+  {
+    ...immutable,
+    equals(a, b) {
+      if (
+        a.length !== b.length ||
+        a.some(
+          ({ chat, unread }, i) =>
+            unread !== b[i].unread || changedRoom(chat, b[i].chat)
+        )
+      ) {
+        return false
+      }
+      return undefined
+    }
+  }
 )
 
 export const activeChat = new Entity(
@@ -71,7 +100,10 @@ export const activeChat = new Entity(
       .chats.filter((chat) => chat.members.includes(who.getState()!))
     return rooms.find((chat) => chat.id === id.getState()) ?? rooms[0]
   },
-  immutable
+  {
+    ...immutable,
+    equals: (a, b) => (changedRoom(a, b) ? false : undefined)
+  }
 )
 
 export const savedMessages = new Entity(
@@ -111,7 +143,10 @@ export const timeline = new Entity(
     }
     return rows
   },
-  immutable
+  {
+    ...immutable,
+    equals: (a, b) => (changedTail(a, b) ? false : undefined)
+  }
 )
 
 const settings = {
