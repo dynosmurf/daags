@@ -163,6 +163,23 @@ try {
     const lookup = resource('label', [quantity, cjsState], async ([q, text], signal) =>
       signal.aborted ? null : text.get() + q.get().toFixed())
     const caption: string | null = lookup.getState()
+    const readVersion = async (): Promise<{ revision: number } | null> => ({ revision: 1 })
+    const versioned = resource('versioned', [], readVersion, {
+      keepPrevious: true,
+      equals: (a, b) => a.revision === b.revision
+    })
+    const selected = new Entity('selected', [versioned], ([v]) => v.getState()!.revision, {
+      equals: Object.is
+    })
+    const revision: number | null = selected.getState()
+    // @ts-expect-error Object.is must not erase the inferred result type.
+    const text: string | null = selected.getState()
+    // @ts-expect-error The comparator must accept the entity's result type.
+    new Entity('invalid', [], () => 1, { equals: (a: string, b: string) => a === b })
+    type Versioned = { id: number; revision: number }
+    const byRevision = (a: Versioned, b: Versioned) => a.revision === b.revision
+    // @ts-expect-error An entity with only an ID cannot supply a revision to its comparator.
+    new Entity('object', [], () => ({ id: 1 }), { equals: byRevision })
     const pager = createPager('orders', {
       initial: 0, load: async (n, signal) => ({ id: n.toFixed() }), next: () => undefined
     })

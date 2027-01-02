@@ -8,7 +8,12 @@ export type ValueFn<T, D extends EntityDeps = EntityDeps> = (
   deps: D
 ) => T | Promise<T>
 
-export interface EntityOptions {
+export interface EntityOptions<T = unknown> {
+  /** Compare non-null results. Return undefined to fall back to deep equality. */
+  equals?: (
+    previous: Exclude<T, null>,
+    next: Exclude<T, null>
+  ) => boolean | undefined
   /** Skip the defensive copy only when the entire result stays immutable. */
   immutable?: boolean
   /** Keep the last committed value during pending and error states (default true). */
@@ -485,7 +490,11 @@ export class Entity<
 
   private parents: D
   private valueFn: () => T | Promise<T>
-  private readonly options?: EntityOptions
+  // Only this entity calls its comparator. A private method signature keeps
+  // Entity<T> usable in mixed dependency lists without relaxing the public type.
+  private readonly options?: Omit<EntityOptions, 'equals'> & {
+    equals?(previous: T, next: T): boolean | undefined
+  }
   private children: EntityDeps = []
   private mounts = 0
   private indirectMounts = 0
@@ -510,7 +519,7 @@ export class Entity<
     public readonly key: K,
     parents: D,
     valueFn: ValueFn<T, D>,
-    options?: EntityOptions
+    options?: EntityOptions<T>
   ) {
     if (Object.hasOwn(Entity.registered, key)) {
       throw new Error(`Duplicate entity key: ${key}`)
@@ -950,7 +959,9 @@ export class Entity<
         try {
           this.commit(trace, result.value, true)
         } catch (error) {
-          this.fail(trace, error, true)
+          if (generation === this.generation) {
+            this.fail(trace, error, true)
+          }
         }
       }
       const downstream = { cause: trace.cause, derived: true }
@@ -959,7 +970,19 @@ export class Entity<
   }
 
   private commit(trace: Trace, value: T, async = false) {
-    if (!isEqual(this.snapshot.value, value)) {
+    const generation = this.generation
+    const previous = this.snapshot.value
+    // Null also represents an unmounted or cleared result. Always publish
+    // the first value and never let a comparator hide a cleared value.
+    const equal =
+      previous === null || value === null
+        ? previous === value
+        : this.options?.equals?.(previous, value) ?? isEqual(previous, value)
+    // A comparison can release or remount the last reader.
+    if (generation !== this.generation) {
+      return
+    }
+    if (!equal) {
       const copy =
         this.options?.immutable ||
         value === null ||

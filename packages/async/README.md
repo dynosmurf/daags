@@ -31,6 +31,8 @@ A resource is a normal `Entity`. It waits for its parents and can return synchro
 
 Pending and failed resources expose `null` by default. Use `{ keepPrevious: true }` to retain the last value for a background refresh where showing it is appropriate. Regular entities retain the previous value by default. The [calendar](../../examples/calendar-app/src/entities.ts) passes the signal through to `fetch`.
 
+Resources support the same [optional comparison](../../README.md#skipping-deep-comparisons) as an entity. For an async refresh, `equals` can compare a response with a retained result when `keepPrevious` is true. A cleared result always accepts the next non-null response.
+
 ## Cursor pagination
 
 ```ts

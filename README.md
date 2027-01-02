@@ -30,6 +30,27 @@ quantity.get() // 3, even with no subscribers
 - A derived entity waits for pending parents, propagates errors and ignores superseded responses. Releasing the branch prevents late results from committing. The underlying network operation can still complete.
 - Entity keys are unique within one loaded copy of core. Use one shared copy for the app and the inspector. The registry and history are global to that copy, so independent apps or concurrent server requests need isolation.
 
+## Skipping deep comparisons
+
+An `Entity` normally compares each result by value. If the app can decide cheaply, pass a synchronous, pure `equals(previous, next)` in the fourth argument. Return `true` to keep the previous value, `false` to publish the new one, or `undefined` to use the usual deep comparison.
+
+```ts
+const messages = new Entity(
+  'messages',
+  [room],
+  ([chat]) => chat.getState()!.messages,
+  {
+    equals(previous, next) {
+      if (previous.at(-1)?.id !== next.at(-1)?.id) return false
+      // The same last message can hide edits or reactions further up the list.
+      return undefined
+    }
+  }
+)
+```
+
+Use `{ immutable: true, equals: Object.is }` when unchanged objects keep their identity and every edit creates a new object. A mistaken `true` hides changes from readers and history. The comparison runs only for two non-null values. Pending, error and recovery notifications still propagate. The `immutable` option controls copying independently of equality.
+
 ## Optional async helpers
 
 Use [`@daags/async`](packages/async/README.md) for cancellable reads, cursor pagination, debounced writes and push subscriptions. The helpers use the same core graph and require no UI framework. The [calendar](examples/calendar-app/src/entities.ts) uses `resource` to abort superseded month requests. The cart works with core alone.

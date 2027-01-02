@@ -3,6 +3,40 @@ import { expect, it, vi } from 'vitest'
 import { resource } from '../src'
 import { deferred } from './setup'
 
+it('settles an equal refresh without a new value and recovers from a failed comparison', async () => {
+  let version = 1
+  const failure = Error('bad version')
+  const data = resource('data', [], async () => ({ version }), {
+    keepPrevious: true,
+    equals(a, b) {
+      if (b.version < 0) {
+        throw failure
+      }
+      return a.version === b.version
+    }
+  })
+  const compute = vi.fn(() => data.getState()!.version)
+  const child = new Entity('child', [data], compute)
+  child.mount()
+  await data.pendingPromise
+  const first = data.getState()
+  data.refresh()
+  expect(child.getSnapshot().status).toBe('pending')
+  await data.pendingPromise
+  expect(data.getState()).toBe(first)
+  expect(child.getSnapshot().status).toBe('idle')
+  expect(compute).toHaveBeenCalledTimes(1)
+  version = -1
+  data.refresh()
+  await data.pendingPromise
+  expect(child.getSnapshot().error).toBe(failure)
+  version = 2
+  data.refresh()
+  await data.pendingPromise
+  expect(child.getSnapshot()).toEqual({ status: 'idle', value: 2, error: null })
+  child.unmount()
+})
+
 it('shares one active read and aborts on the last release, including a batched remount', async () => {
   const signals: AbortSignal[] = []
   const work = deferred<number>()
