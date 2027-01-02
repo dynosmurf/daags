@@ -1,0 +1,30 @@
+{
+  "name": "@daags/vue",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "./dist/daags-vue.cjs",
+  "module": "./dist/daags-vue.es.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    "node": {
+      "types": "./dist/index.d.cts",
+      "default": "./dist/daags-vue.cjs"
+    },
+    "types": "./dist/index.d.ts",
+    "default": "./dist/daags-vue.es.js"
+  },
+  "scripts": {
+    "build": "vite build"
+  },
+  "devDependencies": {
+    "@daags/core": "workspace:*",
+    "vue": "3.5.49"
+  },
+  "files": [
+    "dist"
+  ],
+  "peerDependencies": {
+    "@daags/core": "workspace:*",
+    "vue": "^3.3.0"
+  }
+}

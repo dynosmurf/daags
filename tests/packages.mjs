@@ -16,7 +16,7 @@ const cwd = mkdtempSync(join(tmpdir(), 'daags-consumer-'))
 const run = (cmd, args) => execFileSync(cmd, args, { cwd, stdio: 'inherit' })
 
 try {
-  for (const name of ['core', 'hooks', 'visualizer']) {
+  for (const name of ['core', 'hooks', 'svelte', 'vue', 'visualizer']) {
     const dir = resolve('packages', name)
     const pkg = require(join(dir, 'package.json'))
     const dest = join(cwd, 'node_modules', pkg.name)
@@ -32,6 +32,12 @@ try {
   }
   // Use the same third-party dependencies as the lockfile.
   mkdirSync(join(cwd, 'node_modules/@types'))
+  for (const name of ['vue', 'svelte']) {
+    symlinkSync(
+      resolve('packages', name, 'node_modules', name),
+      join(cwd, 'node_modules', name)
+    )
+  }
   for (const name of [
     'react',
     'react-dom',
@@ -48,6 +54,9 @@ try {
     `
     const assert = require('node:assert/strict')
     assert.equal(typeof require('@daags/core').Entity, 'function')
+    assert.equal(typeof require('@daags/core').State, 'function')
+    assert.equal(typeof require('@daags/vue').useView, 'function')
+    assert.equal(typeof require('@daags/svelte').toStore, 'function')
     assert.equal(typeof require('@daags/hooks').useEntity, 'function')
     assert.equal(typeof require('@daags/visualizer').StateGraph, 'function')
   `
@@ -58,7 +67,10 @@ try {
     import assert from 'node:assert/strict'
     import { createElement } from 'react'
     import { renderToStaticMarkup } from 'react-dom/server'
-    import { Entity, History, Mutation } from '@daags/core'
+    import { createView, Entity, History, Mutation, State } from '@daags/core'
+    import { effectScope } from 'vue'
+    import { useView } from '@daags/vue'
+    import { toStore } from '@daags/svelte'
     import { ReplayBoundary, useEntity } from '@daags/hooks'
     import { StateGraph } from '@daags/visualizer'
     import { createRequire } from 'node:module'
@@ -69,6 +81,20 @@ try {
     assert.equal(Entity, cjs.Entity)
     assert.equal(History, cjs.History)
     assert.equal(Mutation, cjs.Mutation)
+    assert.equal(State, cjs.State)
+    const qty = new State('quantity', 2)
+    const cart = createView({ qty })
+    const scope = effectScope()
+    const current = scope.run(() => useView(cart))
+    const values = []
+    const off = toStore(cart, s => s.nodes.qty.value).subscribe(v => values.push(v))
+    assert.equal(qty.getDirectMounts(), 1)
+    qty.update(n => n + 1)
+    assert.equal(current.value.nodes.qty.value, 3)
+    assert.deepEqual(values, [2, 3])
+    scope.stop()
+    off()
+    assert.equal(qty.isMounted(), false)
     let value = 1
     const node = new Entity('consumer', [], () => value)
     const child = new cjs.Entity('child', [node], () => 2 * node.getState())
@@ -102,13 +128,30 @@ try {
   writeFileSync(
     join(cwd, 'consumer.mts'),
     `
-    import { Entity, type HistoryEvent } from '@daags/core'
+    import { createView, Entity, Mutation, State, type HistoryEvent } from '@daags/core'
+    import { useView } from '@daags/vue'
+    import { toStore } from '@daags/svelte'
+    import type { Readable } from 'svelte/store'
     import { ReplayBoundary, useEntity, useReplayFrame } from '@daags/hooks'
     import { StateGraph, type ReplayListener } from '@daags/visualizer'
-    import { read, cjsNode } from './consumer.cjs'
+    import { read, cjsNode, cjsState } from './consumer.cjs'
+    const quantity = new State('quantity', 2)
+    const view = createView({ quantity, cjsState })
+    const status = useView(view)
+    const count: number | null = status.value.nodes.quantity.value
+    const label: Readable<string | null> = toStore(view, s => s.nodes.cjsState.value)
+    const adjust = new Mutation('adjust', [quantity], ({ quantity }, by: number) => {
+      quantity.update(n => n + by)
+      return by
+    })
+    const added: number = view.run(adjust, 1)
+    // @ts-expect-error The mutation keeps its argument type across a view.
+    view.run(adjust, 'bad')
+    // @ts-expect-error A numeric root rejects non-numeric writes.
+    quantity.set('bad')
     const n = new Entity('n', [], async () => 42)
     const onReplayFrame: ReplayListener = (frame: HistoryEvent | null) => {}
-    const view = (frame: ReturnType<typeof useReplayFrame>): Parameters<typeof ReplayBoundary>[0] =>
+    const boundary = (frame: ReturnType<typeof useReplayFrame>): Parameters<typeof ReplayBoundary>[0] =>
       ({ frame, children: null })
     const useValue = (): number | null => useEntity(n)
     const useCjs = (): number | null => read(n)
@@ -121,10 +164,11 @@ try {
   writeFileSync(
     join(cwd, 'consumer.cts'),
     `
-    import { Entity } from '@daags/core'
+    import { Entity, State } from '@daags/core'
     import { useEntity } from '@daags/hooks'
     import { StateGraph } from '@daags/visualizer'
     export const cjsNode = new Entity('cjs', [], () => 1)
+    export const cjsState = new State('title', 'Cart')
     export const read = useEntity
   `
   )
