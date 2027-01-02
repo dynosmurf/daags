@@ -29,6 +29,7 @@ it('retains unread frames across block boundaries, late nodes and recorder dispo
   late.unmount()
   releases.forEach((off) => off())
   for (const { event, expected } of retained.reverse()) {
+    Object.freeze(event)
     expect(Object.hasOwn(event.snapshot, '__proto__')).toBe(false)
     expect(event.snapshot).toEqual(expected)
     expect(event.snapshot).toBe(event.snapshot)
@@ -110,7 +111,6 @@ it('reads only the selected node and handles imported frames and missing keys', 
   expect(readSnapshot(late, frame).value).toBeNull()
   expect(getter).not.toHaveBeenCalled()
   getter.mockRestore()
-  Object.freeze(frame)
   const copy = structuredClone(frame)
   expect(readSnapshot(node, frame).value).toBe(10)
   expect(readSnapshot(late, frame).value).toBeNull()
