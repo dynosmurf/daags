@@ -82,7 +82,7 @@ function formatDetails(value: unknown) {
   }
 }
 
-export function StateGraph() {
+export function StateGraph({ initialNode }: { initialNode?: string } = {}) {
   useSyncExternalStore(
     History.subscribe,
     History.getRevision,
@@ -94,7 +94,9 @@ export function StateGraph() {
   const activeMutation = selected?.type === 'mutation' ? selected : null
   const state = selected?.snapshot ?? History.capture()
 
-  const [activeNode, setActiveNode] = useState<string | null>(null)
+  const [activeNode, setActiveNode] = useState<string | null>(
+    initialNode ?? null
+  )
 
   const line = d3.line().curve(d3.curveMonotoneY)
   const arrowSize = 80
@@ -203,10 +205,18 @@ export function StateGraph() {
                   <g
                     key={node.data.id}
                     className="cursor-pointer"
-                    transform={`translate(${node.x}, ${node.y})`}
-                    onClick={() => {
-                      setActiveNode(node.data.id)
+                    role="button"
+                    tabIndex={0}
+                    aria-label={label}
+                    aria-pressed={activeEntity?.key === label}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault()
+                        setActiveNode(label)
+                      }
                     }}
+                    transform={`translate(${node.x}, ${node.y})`}
+                    onClick={() => setActiveNode(label)}
                   >
                     <circle
                       r="40"
@@ -319,7 +329,12 @@ export function StateGraph() {
             <div className="sticky top-0 border-b p-2 flex items-baseline justify-between">
               <h3>Node Details</h3>
             </div>
-            <div className="overflow-y-auto px-2 py-1">
+            <div
+              className="overflow-y-auto px-2 py-1"
+              tabIndex={0}
+              role="region"
+              aria-label="Node details"
+            >
               <p>node: {activeEntity.key}</p>
               <p>
                 directMounts: {activeEntity.directMounts}
@@ -346,7 +361,12 @@ export function StateGraph() {
             <div className="sticky top-0 border-b p-2 flex items-baseline justify-between">
               <h3>Mutation Details</h3>
             </div>
-            <div className="overflow-y-auto px-2 py-1">
+            <div
+              className="overflow-y-auto px-2 py-1"
+              tabIndex={0}
+              role="region"
+              aria-label="Mutation details"
+            >
               <p>mutation: {activeMutation.mutation.key}</p>
               <p>deps: {activeMutation.mutation.deps.join(', ')}</p>
               <div>

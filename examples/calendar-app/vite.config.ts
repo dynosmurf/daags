@@ -6,7 +6,13 @@ import path from 'path'
 export default defineConfig({
   plugins: [react()],
   build: {
-    outDir: 'dist' // Where the built files will go
+    // Serve both examples on the existing demo host, with separate entry points.
+    rollupOptions: {
+      input: {
+        calendar: path.resolve(__dirname, 'index.html'),
+        chat: path.resolve(__dirname, 'chat/index.html')
+      }
+    }
   },
   resolve: {
     alias: {

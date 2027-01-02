@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 960 490" role="img" aria-label="Alpine Weekend, a campsite by a turquoise mountain lake at sunset">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#ffbf85"/><stop offset=".58" stop-color="#ffe2a3"/><stop offset="1" stop-color="#fff2c1"/>
+    </linearGradient>
+    <linearGradient id="water" x2="0" y2="1">
+      <stop stop-color="#9cdac5"/><stop offset="1" stop-color="#298883"/>
+    </linearGradient>
+    <path id="pine" d="M0 0 -6 19 -3 18 -13 35 -7 33 -21 51 -11 49 -28 69 -17 66 -34 87 -4 83 -4 103 4 103 4 83 32 89 16 66 27 69 11 47 20 51 8 32 12 34 3 17 6 19Z"/>
+    <g id="trees">
+      <use xlink:href="#pine" transform="translate(0 41) scale(.6)"/>
+      <use xlink:href="#pine" transform="translate(25 17) scale(.86)"/>
+      <use xlink:href="#pine" transform="translate(54 51) scale(.52)"/>
+      <use xlink:href="#pine" transform="translate(73 34) scale(.69)"/>
+      <use xlink:href="#pine" transform="translate(98 5)"/>
+      <use xlink:href="#pine" transform="translate(130 39) scale(.67)"/>
+    </g>
+    <path id="bird" d="M0 0Q13 -1 21 9Q30 3 45 5Q29 8 20 16Q9 3 0 0"/>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h960v490H0z"/>
+  <circle cx="737" cy="151" r="110" fill="#f36741"/>
+  <path fill="#ffe7af" d="M823 104q27-12 55-9 22-23 57-15l25-11v35zM434 146l53-8q26-24 58-14 37-15 74 6l61 8zM550 176h211l-45-7H580z"/>
+  <g fill="#183f3f">
+    <use xlink:href="#bird" transform="translate(509 70) rotate(-14)"/>
+    <use xlink:href="#bird" transform="translate(554 50) rotate(6) scale(.74)"/>
+    <use xlink:href="#bird" transform="translate(562 86) rotate(-8) scale(.58)"/>
+  </g>
+  <g font-family="Arial Black,Helvetica Neue,Arial,sans-serif" font-weight="900" letter-spacing="-4" font-size="96" fill="#173f3f">
+    <text x="45" y="109" textLength="302" lengthAdjust="spacingAndGlyphs">ALPINE</text>
+    <text x="44" y="193" textLength="420" lengthAdjust="spacingAndGlyphs">WEEKEND</text>
+  </g>
+  <path fill="#e39a70" d="m0 271 127-43 83 32 60-16 42 12 52-24 50 13 57-28 59 8 55-42 29 8 41-13 127 94 101-71 77 13v168H0"/>
+  <path fill="#bb7261" d="m50 276 117-24 95 19 107-31 36 20 60 1 97-57 56 23 138-50 204 48v113H50"/>
+  <path fill="#567775" d="m217 309 141-38 44 7 46-18 23-2 58-39 19 2 66-70 41 27 42-52 23 11 18 26 21 6 38 44 56-27 107 14v123H217Z"/>
+  <path fill="#2e5c5e" d="m525 280 90-129 38 27-64 70 47-22 61-100 25 54 18-7 57 40 163-30v145H405Z"/>
+  <path fill="#fff1cb" d="m551 218 63-67 40 26 43-51 23 11 18 26 21 6 38 44-58-36 6 15-43-42-13 28-9-13-53 57 14-36-29-21-22 35 2-16z"/>
+  <path fill="#c8c29a" d="m429 273 100-54 19 2-18 8-23 24 6-17zm213-87-35 26-25 33 61-46zm61-36 27 59 41 13-28-27 5 17-17-17z"/>
+  <path fill="#438276" d="M0 213 77 246 121 243 168 269 227 273 291 302 384 296 432 309 541 296 600 264 674 258 749 239 838 169 916 161 960 122V342H0Z"/>
+  <path fill="#275c54" d="M0 227 111 271 214 287 352 315 492 314 678 281 801 252 960 196v144H0Z"/>
+  <g fill="#275c54">
+    <use xlink:href="#trees" transform="translate(28 178) scale(.93)"/>
+    <use xlink:href="#trees" transform="translate(151 248) scale(.55)"/>
+    <use xlink:href="#trees" transform="translate(251 281) scale(.34)"/>
+    <use xlink:href="#trees" transform="translate(643 244) scale(.4)"/>
+    <use xlink:href="#trees" transform="translate(701 204) scale(.67)"/>
+    <use xlink:href="#trees" transform="translate(767 149) scale(.93)"/>
+  </g>
+  <path fill="url(#water)" d="M0 326 198 310 309 319 484 315 732 302 960 318V490H0Z"/>
+  <path fill="#cee8c4" d="M185 331h282l-49 5zm197 19h212l-121 5zm165 25h186l-96 6zm-379-17h100l-32 5zm133 25h187l-137 6zm315-57h198l-166 5z"/>
+  <path fill="#318779" d="m244 344 98 2-73 1zm321 14 148 4-129 4zm-301 52 260-7-29 6zm118 14 200-4-164 10z"/>
+  <path fill="#164744" d="M0 281q193 50 228 56l-139 5L0 390ZM960 158l-91 86-57 41-163 30 113 9 98-2-54 17 154-5z"/>
+  <g fill="#164744">
+    <use xlink:href="#trees" transform="translate(801 158) scale(1.32)"/>
+    <use xlink:href="#trees" transform="translate(770 224) scale(.8)"/>
+    <use xlink:href="#trees" transform="translate(45 247) scale(.94)"/>
+    <use xlink:href="#pine" transform="translate(14 142) scale(1.87)"/>
+  </g>
+  <g fill="#0b3838">
+    <use xlink:href="#pine" transform="translate(934 14) scale(3.85)"/>
+    <use xlink:href="#pine" transform="translate(849 127) scale(2.6)"/>
+    <use xlink:href="#pine" transform="translate(70 199) scale(2.5)"/>
+    <use xlink:href="#pine" transform="translate(153 283) scale(1.53)"/>
+    <use xlink:href="#trees" transform="translate(3 359) scale(1.49)"/>
+    <path d="m0 375 84-1 77 28 64 6 118 40 124 5 111-34 111-5 211-61 60-52v189H0Z"/>
+  </g>
+  <g stroke-linejoin="round">
+    <path fill="#e85b39" d="m551 423 80-94 105 6 71 79-139 14Z"/>
+    <path fill="#ffc15e" d="m550 425 81-96 48 99Z"/>
+    <path fill="#762f35" d="m579 421 49-75 18 76Z"/>
+    <path fill="#f28c43" d="m638 340 87 4 54 63-99 8Z"/>
+    <path fill="none" stroke="#f8db8f" stroke-width="3" d="m490 438 141-109 105 6 122 89m-227-95 49 102"/>
+    <path fill="#09504c" d="m582 455 70-18 111 3-84 8z"/>
+  </g>
+  <path fill="#082f30" d="m0 396 248 61 100 14 208-2 152-20 62 4 190-53v90H0Z"/>
+</svg>
