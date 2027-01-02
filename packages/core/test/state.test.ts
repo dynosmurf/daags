@@ -565,3 +565,278 @@ it('settles a query from another realm and ignores work that releases itself', a
   expect(node.pendingPromise).toBeNull()
   expect(notify).not.toHaveBeenCalled()
 })
+
+it('separates mutations in one tick and distinguishes refreshes from propagation', () => {
+  let count = 0
+  let offset = 0
+  const input = new Entity('input', [], () => count)
+  const sum = new Entity('sum', [input], () => input.getState()! + offset)
+  const change = new Mutation('add', [input], () => {
+    count++
+    input.refresh()
+  }).getFn()
+  sum.mount()
+  expect(new Set(History.events.map((e) => e.cause.id)).size).toBe(1)
+  expect(History.events[0].cause).toMatchObject({ type: 'mount', key: 'sum' })
+  History.clear()
+  change()
+  change()
+  offset++
+  sum.refresh()
+  const events = History.events
+  expect(events.map((e) => e.derived)).toEqual([
+    false,
+    false,
+    true,
+    false,
+    false,
+    true,
+    false
+  ])
+  expect(events[0].tick).toBe(events[3].tick)
+  expect(events[0].cause).toMatchObject({ type: 'mutation', key: 'add' })
+  expect(events[2].cause).toBe(events[0].cause)
+  expect(events[3].cause.id).not.toBe(events[0].cause.id)
+  expect(events[5].cause).toBe(events[3].cause)
+  expect(events[6].cause).toMatchObject({ type: 'refresh', key: 'sum' })
+  sum.unmount()
+})
+
+it('retains the initiating cause when async calculations settle out of order', async () => {
+  const one = deferred<number>()
+  const two = deferred<number>()
+  const start = (name: string, request: Promise<number>) => {
+    let ready = false
+    const input = new Entity(name, [], () => (ready ? request : 0))
+    const double = new Entity(
+      name + 'Double',
+      [input],
+      () => 2 * input.getState()!
+    )
+    double.mount()
+    new Mutation('read', [input], () => {
+      ready = true
+      input.refresh()
+    }).getFn()()
+    return History.events.at(-1)!.cause
+  }
+  const first = start('first', one.promise)
+  const second = start('second', two.promise)
+  expect(first.id).not.toBe(second.id)
+  History.clear()
+  two.resolve(5)
+  await two.promise
+  one.reject(new Error('unavailable'))
+  await one.promise.catch(() => {})
+  expect(History.events.map((e) => [e.type, e.derived, e.cause])).toEqual([
+    ['change', false, second],
+    ['change', true, second],
+    ['error', false, first],
+    ['error', true, first]
+  ])
+})
+
+it('keeps nested and deferred writes in their own groups without leaking context', () => {
+  let a = 0
+  let b = 0
+  const foo = new Entity('foo', [], () => ++a)
+  const bar = new Entity('bar', [], () => ++b)
+  foo.mount()
+  bar.mount()
+  const inner = new Mutation('inner', [bar], () => bar.refresh()).getFn()
+  const outer = new Mutation('outer', [foo], () => {
+    inner()
+    foo.refresh()
+    return History.bindCause(() => foo.refresh())
+  }).getFn()
+  History.clear()
+  const later = outer()
+  const [first, second] = History.events
+  const update = (key: string) =>
+    History.events.find((e) => e.type === 'change' && e.entity.key === key)
+  expect(update('foo')?.cause).toBe(first.cause)
+  expect(update('bar')?.cause).toBe(second.cause)
+  later()
+  expect(History.events.at(-1)?.cause).toBe(first.cause)
+  foo.refresh()
+  expect(History.events.at(-1)?.cause.type).toBe('refresh')
+  expect(() =>
+    new Mutation('fail', [], () => {
+      throw Error('oops')
+    }).getFn()()
+  ).toThrow('oops')
+  bar.refresh()
+  expect(History.events.at(-1)?.cause.type).toBe('refresh')
+})
+
+it('distinguishes waiting for a parent from starting a child request', async () => {
+  const slow = deferred<number>()
+  const later = deferred<number>()
+  const parent = new Entity('parent', [], () => slow.promise)
+  const child = new Entity('child', [parent], () => later.promise)
+  const updates = vi.fn()
+  child.onChange(updates)
+  child.mount()
+  const waiting = History.events.at(-1)!
+  expect(waiting).toMatchObject({ type: 'get', entity: { key: 'child' } })
+  expect(waiting.request).toBeUndefined()
+  expect(History.events.filter((event) => event.request)).toHaveLength(1)
+  slow.resolve(1)
+  await slow.promise
+  // The child is already pending. The recorder should see the new attempt
+  // without generating another notification for consumers.
+  expect(updates).toHaveBeenCalledTimes(1)
+  later.resolve(2)
+  await later.promise
+  expect(updates).toHaveBeenCalledTimes(2)
+  const attempts = History.events.filter((event) => event.request)
+  expect(attempts.map((event) => event.origin)).toEqual([
+    'request',
+    'response',
+    'request',
+    'response'
+  ])
+  expect(attempts[0].request).toBe(attempts[1].request)
+  expect(attempts[2].request).toBe(attempts[3].request)
+  expect(attempts[0].request?.id).not.toBe(attempts[2].request?.id)
+  expect(attempts.every((event) => event.cause === waiting.cause)).toBe(true)
+})
+
+it('gives a restarted entity a new ID and ignores stale or unmounted outcomes', async () => {
+  const old = deferred<number>()
+  const fresh = deferred<number>()
+  const last = deferred<number>()
+  const inputs = [old, fresh, last]
+  const node = new Entity('query', [], () => inputs.shift()!.promise)
+  node.mount()
+  const first = History.events.at(-1)!
+  node.refresh()
+  const second = History.events.at(-1)!
+  expect(second.origin).toBe('request')
+  expect(second.request?.id).not.toBe(first.request?.id)
+  old.resolve(1)
+  await old.promise
+  expect(History.events.at(-1)).toBe(second)
+  History.limit = 1
+  fresh.reject(new Error('Offline'))
+  await fresh.promise.catch(() => {})
+  expect(History.events[0]).toMatchObject({
+    origin: 'error',
+    request: second.request,
+    durationMs: expect.any(Number)
+  })
+  node.refresh()
+  node.unmount()
+  last.resolve(3)
+  await last.promise
+  expect(History.events[0].type).toBe('unmount')
+})
+
+it('pairs overlapping writes by attempt, measures both and keeps pushes independent', async () => {
+  const a = deferred<number>()
+  const b = deferred<number>()
+  let value = 0
+  const input = new Entity('input', [], () => value)
+  const double = new Entity('double', [input], () => input.getState()! * 2)
+  double.mount()
+  History.clear()
+  const save = new Mutation('save', [input], () => [
+    History.request('write', [input], () => a.promise),
+    History.request('write', [input], () => b.promise)
+  ]).getFn()
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(100)
+  try {
+    const [first, second] = save()
+    const [action, startA, startB] = History.events
+    expect(startA.request?.id).not.toBe(startB.request?.id)
+    expect(startA.durationMs).toBeUndefined()
+    clock.mockReturnValue(120)
+    const result = History.push('message', [input], () => {
+      value++
+      input.refresh()
+      return 'accepted'
+    })
+    expect(result).toBe('accepted')
+    clock.mockReturnValue(135)
+    b.resolve(42)
+    expect(await second).toBe(42)
+    clock.mockReturnValue(188)
+    const failure = Error('failed')
+    a.reject(failure)
+    await expect(first).rejects.toBe(failure)
+    expect(History.events.map((event) => event.origin)).toEqual([
+      'mutation',
+      'request',
+      'request',
+      'push',
+      'direct',
+      'derived',
+      'response',
+      'error'
+    ])
+    const [, , , push, direct, derived, response, error] = History.events
+    expect(push).toMatchObject({
+      operation: { key: 'message', targets: ['input'] },
+      cause: { type: 'push', key: 'message' }
+    })
+    expect(direct.cause).toBe(push.cause)
+    expect(derived.cause).toBe(push.cause)
+    expect(push.cause).not.toBe(action.cause)
+    expect(response).toMatchObject({ request: startB.request, durationMs: 35 })
+    expect(error).toMatchObject({ request: startA.request, durationMs: 88 })
+    expect(error).toMatchObject({ message: 'failed' })
+    for (const event of [startA, startB, response, error]) {
+      expect(event.cause).toBe(action.cause)
+    }
+  } finally {
+    clock.mockRestore()
+  }
+})
+
+it('keeps explicit operations transparent when history is off or callbacks throw', async () => {
+  const node = new Entity('value', [], () => 3)
+  const error = Error('offline')
+  await expect(
+    History.request('read', [], () => {
+      throw error
+    })
+  ).rejects.toBe(error)
+  expect(History.events.map((event) => event.origin)).toEqual([
+    'request',
+    'error'
+  ])
+  expect(() =>
+    History.push('change', [], () => {
+      throw error
+    })
+  ).toThrow(error)
+  node.mount()
+  expect(History.events.at(-1)?.cause.type).toBe('mount')
+  History.limit = 0
+  expect(History.push('value', [node], () => 4)).toBe(4)
+  expect(await History.request('read', [node], async () => 7)).toBe(7)
+  expect(History.events).toHaveLength(0)
+})
+
+it('records only operation metadata and never reads a rejection accessor', async () => {
+  const node = new Entity('messages', [], () => 1)
+  const targets = [node]
+  const read = vi.fn(() => {
+    throw new Error('private')
+  })
+  const reason = Object.defineProperty({}, 'message', { get: read })
+  const response = { body: 'private' }
+  const task = History.request('send', targets, async () => response)
+  targets.length = 0
+  expect(await task).toBe(response)
+  await expect(
+    History.request('send', [node], async () => {
+      throw reason
+    })
+  ).rejects.toBe(reason)
+  expect(read).not.toHaveBeenCalled()
+  expect(History.events[1]).toMatchObject({
+    operation: { key: 'send', targets: ['messages'] }
+  })
+  expect(JSON.stringify(History.events)).not.toContain('private')
+})

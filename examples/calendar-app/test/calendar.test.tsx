@@ -9,6 +9,7 @@ import {
   within
 } from '@testing-library/react'
 import type { Window } from 'happy-dom'
+import { History } from '@daags/core'
 import App from '../src/components/App'
 import { seedEvents } from '../src/api'
 import { CalMonth, getDaysInMonth, parseDay, parseMonth } from '../src/dates'
@@ -98,6 +99,7 @@ it('keeps a failed draft open and refreshes only once after a successful retry',
 
 it('uses the event calendar in the PUT path and clears state on network failure', async () => {
   eventAPI.mount()
+  History.clear()
   const event = { ...getDefaultEvent(null), id: '2', calendarId: '1' }
   request.mockRejectedValueOnce(new Error('offline'))
   try {
@@ -107,6 +109,23 @@ it('uses the event calendar in the PUT path and clears state on network failure'
       expect.objectContaining({ method: 'PUT' })
     )
     expect(eventAPI.getState()?.updateRequests).toEqual({})
+    expect(History.events.map((event) => event.origin)).toEqual([
+      'mutation',
+      'request',
+      'direct',
+      'error',
+      'direct'
+    ])
+    const [, started, , failed] = History.events
+    expect(started).toMatchObject({
+      operation: { key: 'PUT events', targets: ['eventAPI'] },
+      request: { id: expect.any(Number) }
+    })
+    expect(failed.request).toBe(started.request)
+    expect(failed.durationMs).toBeGreaterThanOrEqual(0)
+    expect(
+      History.events.every((event) => event.cause === History.events[0].cause)
+    ).toBe(true)
   } finally {
     eventAPI.unmount()
   }
