@@ -1,3 +1,4 @@
+import { recordedNode } from './recording'
 import {
   Entity,
   type EntitySnapshot,
@@ -20,9 +21,9 @@ export function readSnapshot<T>(
   if (!frame) {
     return entity.getSnapshot()
   }
-  return Object.hasOwn(frame.snapshot, entity.key)
-    ? (frame.snapshot[entity.key] as EntitySnapshot<T>)
-    : absent
+  return (
+    (recordedNode(frame, entity.key) as EntitySnapshot<T> | undefined) ?? absent
+  )
 }
 
 type Node = Entity<unknown, string>

@@ -1,5 +1,6 @@
 import cloneDeep from 'lodash/cloneDeep'
 import isEqual from 'lodash/isEqual'
+import { Recording } from './recording'
 
 type AnyEntity = Entity<unknown, string>
 export type EntityDeps = AnyEntity[]
@@ -70,9 +71,8 @@ export type HistoryEvent = Trace & {
       }
   )
 
-// Only keep a live index while an inspector is subscribed. A frame copies
-// the index and shares any summaries whose values and metadata didn't change.
-let trackedNodes: Map<string, NodeSnapshot> | undefined
+// Keep the index only while an inspector is recording.
+let trackedNodes: Recording | undefined
 
 // A clock tick can contain multiple unrelated actions. Carry just their
 // identity through the queue, never a reference to an earlier snapshot.
@@ -110,7 +110,7 @@ function withCause<R>(cause: Cause | undefined, action: () => R) {
 }
 
 function updateInspection(node: AnyEntity) {
-  trackedNodes?.set(node.key, node.inspect())
+  trackedNodes?.set(node.inspect())
 }
 
 // Collect data properties without running user accessors. Debugging must
@@ -160,7 +160,16 @@ function captureArgument(
 
 export class History {
   public static events: HistoryEvent[] = []
-  public static eventEmitter = new EventTarget()
+  private static emitter?: EventTarget
+
+  public static get eventEmitter() {
+    return (History.emitter ??= new EventTarget())
+  }
+
+  public static set eventEmitter(target: EventTarget) {
+    History.emitter = target
+  }
+
   private static sequence = 0
   private static revision = 0
   private static tick = 0
@@ -174,7 +183,7 @@ export class History {
 
   private static emit() {
     History.revision++
-    History.eventEmitter.dispatchEvent(new Event('event'))
+    History.emitter?.dispatchEvent(new Event('event'))
   }
 
   public static get limit() {
@@ -263,18 +272,29 @@ export class History {
 
   private static syncRecording() {
     if (History.limit && History.recorders) {
-      trackedNodes ??= new Map(Object.entries(History.capture()))
+      if (!trackedNodes) {
+        trackedNodes = new Recording()
+        for (const node of Object.values(Entity.registered)) {
+          updateInspection(node)
+        }
+      }
     } else {
       trackedNodes = undefined
     }
   }
 
   public static subscribe(listener: () => void) {
+    let active = true
+    const notify = () => listener()
     History.recorders++
     History.syncRecording()
-    History.eventEmitter.addEventListener('event', listener)
+    History.eventEmitter.addEventListener('event', notify)
     return () => {
-      History.eventEmitter.removeEventListener('event', listener)
+      if (!active) {
+        return
+      }
+      active = false
+      History.eventEmitter.removeEventListener('event', notify)
       History.recorders--
       History.syncRecording()
     }
@@ -288,6 +308,7 @@ export class History {
         History.tickScheduled = false
       }, 0)
     }
+    trackedNodes?.attach(event)
     History.events.push(event)
     if (History.events.length > History.limit) {
       History.events.shift()
@@ -309,8 +330,8 @@ export class History {
         ? { durationMs: Math.max(0, timestamp - trace.request.startedAt) }
         : {}),
       tick: History.tick,
-      hasSnapshot: !!trackedNodes,
-      snapshot: trackedNodes ? Object.fromEntries(trackedNodes) : {}
+      hasSnapshot: false,
+      snapshot: {}
     }
   }
 
@@ -450,6 +471,7 @@ export class Entity<
 
   private parents: D
   private valueFn: () => T | Promise<T>
+  private readonly immutable: boolean
   private children: EntityDeps = []
   private mounts = 0
   private indirectMounts = 0
@@ -473,7 +495,9 @@ export class Entity<
   constructor(
     public readonly key: K,
     parents: D,
-    valueFn: ValueFn<T, D>
+    valueFn: ValueFn<T, D>,
+    // Opt in only when the result and everything it refers to stay immutable.
+    options?: { immutable?: boolean }
   ) {
     if (Object.hasOwn(Entity.registered, key)) {
       throw new Error(`Duplicate entity key: ${key}`)
@@ -481,6 +505,7 @@ export class Entity<
     if (new Set(parents).size !== parents.length) {
       throw new Error(`Duplicate parent of ${key}`)
     }
+    this.immutable = options?.immutable === true
     this.parents = [...parents] as D
     this.valueFn = () => valueFn([...this.parents] as D)
     for (const parent of parents) {
@@ -550,6 +575,9 @@ export class Entity<
   }
 
   private notify(listeners: (() => void)[], errors: unknown[]) {
+    if (!listeners.length) {
+      return
+    }
     const generation = this.generation
     for (const listener of [...listeners]) {
       // A previous listener can release and even remount this same node.
@@ -770,14 +798,25 @@ export class Entity<
   private evaluate(trace: Trace) {
     // Re-read direct inputs on every wakeup. This covers late attachment
     // and a blocked input settling without changing its value.
-    const pending = this.parents.filter(
-      (p) => p.snapshot.status === 'pending'
-    ).length
+    let pending = 0
+    let failed: AnyEntity | undefined
+    const previous = this.parentVersions
+    let changed = !previous || !this.parents.length
+    for (let i = 0; i < this.parents.length; i++) {
+      const parent = this.parents[i]
+      if (parent.snapshot.status === 'pending') {
+        pending++
+      } else if (parent.snapshot.status === 'error') {
+        failed ??= parent
+      }
+      if (!changed && previous && parent.version !== previous[i]) {
+        changed = true
+      }
+    }
     if (pending !== this.pendingParentCount) {
       this.pendingParentCount = pending
       updateInspection(this)
     }
-    const failed = this.parents.find((p) => p.snapshot.status === 'error')
     if (failed || this.pendingParentCount) {
       if (this.pendingPromise) {
         ++this.generation
@@ -788,13 +827,7 @@ export class Entity<
       return
     }
 
-    if (
-      this.parents.length &&
-      this.parentVersions &&
-      this.parents.every(
-        (parent, i) => parent.version === this.parentVersions?.[i]
-      )
-    ) {
+    if (!changed) {
       if (!this.pendingPromise) {
         this.publish(
           trace,
@@ -806,7 +839,12 @@ export class Entity<
     }
 
     this.ownFailure = null
-    this.parentVersions = this.parents.map((parent) => parent.version)
+    if (this.parents.length) {
+      const versions = (this.parentVersions ??= [])
+      for (let i = 0; i < this.parents.length; i++) {
+        versions[i] = this.parents[i].version
+      }
+    }
     const generation = ++this.generation
     this.pendingPromise = null
     try {
@@ -873,7 +911,12 @@ export class Entity<
 
   private commit(trace: Trace, value: T, async = false) {
     if (!isEqual(this.snapshot.value, value)) {
-      const copy = cloneDeep(value)
+      const copy =
+        this.immutable ||
+        value === null ||
+        (typeof value !== 'object' && typeof value !== 'function')
+          ? value
+          : cloneDeep(value)
       this.version++
       this.snapshot = { value: copy, status: 'idle', error: null }
       Entity.changed.add(this)

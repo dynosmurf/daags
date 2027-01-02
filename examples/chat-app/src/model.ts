@@ -39,6 +39,29 @@ export interface Workspace {
   chats: Chat[]
 }
 
+// Storage edits always work on a fresh read. Only seal the committed result.
+// Files are immutable browser objects and keep their native type.
+export function freezeWorkspace(workspace: Workspace) {
+  for (const chat of workspace.chats) {
+    for (const message of chat.messages) {
+      if (message.savedBy) {
+        Object.freeze(message.savedBy)
+      }
+      if (message.reactions) {
+        Object.values(message.reactions).forEach(Object.freeze)
+        Object.freeze(message.reactions)
+      }
+      Object.freeze(message)
+    }
+    Object.freeze(chat.members)
+    Object.freeze(chat.messages)
+    Object.freeze(chat.read)
+    Object.freeze(chat)
+  }
+  Object.freeze(workspace.chats)
+  return Object.freeze(workspace)
+}
+
 export function peer(chat: Chat, viewer: string) {
   return person(chat.members.find((id) => id !== viewer)!)
 }

@@ -35,14 +35,18 @@ export function record(
     update()
   }
 
-  function update() {
-    if (disposed) {
-      return
-    }
+  function releaseExpired() {
     if (view.frame && !History.events.includes(view.frame)) {
       pause()
       view.select(null)
     }
+  }
+
+  function update() {
+    if (disposed) {
+      return
+    }
+    releaseExpired()
     const events = frames()
     const index = view.frame ? events.indexOf(view.frame) : events.length - 1
     const next = events[index + 1]
@@ -83,7 +87,19 @@ export function record(
     update()
   }
 
-  const stop = History.subscribe(update)
+  // Keep every recorded event but paint the strip once per synchronous burst.
+  // Expiring a cursor must release the read-only view immediately.
+  let scheduled = false
+  const stop = History.subscribe(() => {
+    releaseExpired()
+    if (!scheduled) {
+      scheduled = true
+      queueMicrotask(() => {
+        scheduled = false
+        update()
+      })
+    }
+  })
   return {
     seek,
     toggle,
