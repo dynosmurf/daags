@@ -2,8 +2,26 @@
 import { useSubscription } from '../src/hooks'
 import { expect, it, vi } from 'vitest'
 import { act, render, renderHook } from '@testing-library/react'
-import { Entity } from '@daags/core'
-import { useEntity, useEntityState } from '../src'
+import { Entity, Mutation, State } from '@daags/core'
+import { useEntity, useEntityState, useMutation } from '../src'
+
+it('updates a writable root with a typed mutation and restores it on remount', () => {
+  const count = new State('quantity', 2)
+  const adjust = new Mutation('adjust', [count], ({ quantity }, by: number) => {
+    quantity.update((n) => n + by)
+  })
+  const rendered = renderHook(() => ({
+    count: useEntity(count),
+    adjust: useMutation(adjust)
+  }))
+  act(() => rendered.result.current.adjust(3))
+  expect(rendered.result.current.count).toBe(5)
+  rendered.unmount()
+  expect(count.getTotalMounts()).toBe(0)
+  const reopened = renderHook(() => useEntity(count))
+  expect(reopened.result.current).toBe(5)
+  reopened.unmount()
+})
 
 it('moves the subscription when the entity prop changes', () => {
   const a: Entity<string, string> = new Entity('a', [], () => 'A')

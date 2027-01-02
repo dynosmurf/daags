@@ -1,29 +1,12 @@
 /** @jsxRuntime classic */
 import * as React from 'react'
-import type { Entity, EntitySnapshot, HistoryEvent } from '@daags/core'
+import type { HistoryEvent } from '@daags/core'
 
 const Frame = React.createContext<HistoryEvent | null>(null)
 
 /** A recorded frame in the preview, or null in the live app. */
 export function useReplayFrame() {
   return React.useContext(Frame)
-}
-
-const absent: EntitySnapshot<never> = {
-  value: null,
-  status: 'idle',
-  error: null
-}
-
-export function recorded<T>(
-  frame: HistoryEvent,
-  entity: Entity<T, string>
-): EntitySnapshot<T> {
-  // A node registered after this frame must never leak its current value.
-  const { snapshot } = frame
-  return Object.hasOwn(snapshot, entity.key)
-    ? (snapshot[entity.key] as EntitySnapshot<T>)
-    : absent
 }
 
 function block(event: React.SyntheticEvent) {

@@ -1,8 +1,12 @@
 export { Entity, Mutation, History } from './state'
+export { State } from './writable'
+export { createView, readSnapshot } from './view'
+export type { View, ViewSnapshot } from './view'
 export type {
   EntityDeps,
   EntitySnapshot,
   HistoryEvent,
   HistoryOrigin,
-  NodeSnapshot
+  NodeSnapshot,
+  Readable
 } from './state'
