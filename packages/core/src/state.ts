@@ -13,6 +13,11 @@ export interface EntitySnapshot<T> {
   readonly error: unknown
 }
 
+/** A synchronous current value followed by changes, until released. */
+export interface Readable<T> {
+  subscribe(run: (value: T) => void): () => void
+}
+
 export interface NodeSnapshot extends EntitySnapshot<unknown> {
   key: string
   parents: string[]
@@ -489,6 +494,39 @@ export class Entity<
     this.listeners.push(listener)
     this.listenerCallers.push(caller)
     updateInspection(this)
+  }
+
+  /** Acquire this branch, emit the current snapshot, and release exactly once. */
+  public subscribe(
+    run: (snapshot: EntitySnapshot<T>) => void,
+    caller?: string
+  ) {
+    let previous: EntitySnapshot<T> | undefined
+    let active = true
+    const notify = () => {
+      const next = this.getSnapshot()
+      if (active && next !== previous) {
+        previous = next
+        run(next)
+      }
+    }
+    const release = () => {
+      if (active) {
+        active = false
+        this.cancelOnChange(notify)
+        this.unmount()
+      }
+    }
+    this.onChange(notify, caller)
+    try {
+      this.mount()
+      // Already active nodes and an initial null need an explicit first read.
+      notify()
+      return release
+    } catch (error) {
+      release()
+      throw error
+    }
   }
 
   public cancelOnChange(listener: () => void) {

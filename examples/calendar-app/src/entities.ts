@@ -1,4 +1,4 @@
-import { Entity, History, Mutation } from '@daags/core'
+import { Entity, History, Mutation, State } from '@daags/core'
 import {
   ICalDate,
   ICalMonth,
@@ -48,8 +48,7 @@ const urlState = new Entity('urlState' as const, [], () => window.location.href)
 // One navigation must produce one history entry and one graph update.
 function syncLocation() {
   Entity.batch(() => {
-    editor = null
-    editingActiveEvent.handleParentChange()
+    editingActiveEvent.set(null)
     urlState.handleParentChange()
   })
 }
@@ -141,8 +140,7 @@ const createRequests: Requests = {}
 const deleteRequests: Requests = {}
 const updateRequests: Requests = {}
 let nextRequest = 0
-let revision = 0
-const eventRevision = new Entity('eventRevision', [], () => revision)
+const eventRevision = new State('eventRevision', 0)
 
 const writes = { createRequests, deleteRequests, updateRequests }
 export const eventAPI = new Entity('eventAPI', [], () => writes)
@@ -169,7 +167,7 @@ async function writeEvent(
   const token = ++nextRequest
   const reportRequests = History.bindCause(() => eventAPI.handleParentChange())
   const refreshEvents = History.bindCause(() =>
-    eventRevision.handleParentChange()
+    eventRevision.update((n) => n + 1)
   )
   requests[token] = { status: 'pending', id, calendarId }
   reportRequests()
@@ -185,7 +183,6 @@ async function writeEvent(
         return result
       }
     )
-    revision++
     refreshEvents()
     return response
   } finally {
@@ -434,13 +431,11 @@ export interface EventEditor {
   event: IEvent
 }
 
-let editor: EventEditor | null = null
 let nextSession = 0
 
-export const editingActiveEvent = new Entity(
+export const editingActiveEvent = new State(
   'editingActiveEvent',
-  [],
-  () => editor
+  null as EventEditor | null
 )
 
 // Pin the draft and operation to the click. A pending query can still hold
@@ -472,8 +467,7 @@ export const openEditor = new Mutation(
       }
       event = value
     }
-    editor = { session: ++nextSession, mode, event }
-    deps.editingActiveEvent.refresh()
+    deps.editingActiveEvent.set({ session: ++nextSession, mode, event })
   }
 )
 
@@ -481,9 +475,8 @@ export const closeEditor = new Mutation(
   'closeEditor',
   [editingActiveEvent],
   (deps, session: number) => {
-    if (editor?.session === session) {
-      editor = null
-      deps.editingActiveEvent.refresh()
-    }
+    deps.editingActiveEvent.update((editor) =>
+      editor?.session === session ? null : editor
+    )
   }
 )

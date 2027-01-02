@@ -1,0 +1,30 @@
+{
+  "name": "@daags/svelte",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "./dist/daags-svelte.cjs",
+  "module": "./dist/daags-svelte.es.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    "node": {
+      "types": "./dist/index.d.cts",
+      "default": "./dist/daags-svelte.cjs"
+    },
+    "types": "./dist/index.d.ts",
+    "default": "./dist/daags-svelte.es.js"
+  },
+  "scripts": {
+    "build": "vite build"
+  },
+  "devDependencies": {
+    "@daags/core": "workspace:*",
+    "svelte": "5.64.0"
+  },
+  "files": [
+    "dist"
+  ],
+  "peerDependencies": {
+    "@daags/core": "workspace:*",
+    "svelte": "^5.0.0"
+  }
+}

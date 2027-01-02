@@ -1,6 +1,6 @@
 import { useSyncExternalStore, useCallback, useMemo, useRef } from 'react'
-import type { Entity, Mutation } from '@daags/core'
-import { recorded, useReplayFrame } from './replay'
+import { readSnapshot, type Entity, type Mutation } from '@daags/core'
+import { useReplayFrame } from './replay'
 
 const noSubscription = () => () => {}
 
@@ -15,21 +15,7 @@ export function useSubscription<T>(entity: Entity<T, string>) {
       frame?.trim().match(/^(?:at )?([\w$.]+)(?:\s|@)/)?.[1] ?? ''
   }
   return useCallback(
-    (notify: () => void) => {
-      const release = () => {
-        entity.cancelOnChange(notify)
-        entity.unmount()
-      }
-      entity.onChange(notify, caller.current)
-      try {
-        entity.mount()
-        return release
-      } catch (error) {
-        // React never receives a cleanup function when setup fails.
-        release()
-        throw error
-      }
-    },
+    (notify: () => void) => entity.subscribe(notify, caller.current),
     [entity]
   )
 }
@@ -37,14 +23,14 @@ export function useSubscription<T>(entity: Entity<T, string>) {
 export function useEntity<T>(entity: Entity<T, string>) {
   const frame = useReplayFrame()
   const subscribe = useSubscription(entity)
-  const read = () => (frame ? recorded(frame, entity).value : entity.getState())
+  const read = () => readSnapshot(entity, frame).value
   return useSyncExternalStore(frame ? noSubscription : subscribe, read, read)
 }
 
 export function useEntityState<T>(entity: Entity<T, string>) {
   const frame = useReplayFrame()
   const subscribe = useSubscription(entity)
-  const read = () => (frame ? recorded(frame, entity) : entity.getSnapshot())
+  const read = () => readSnapshot(entity, frame)
   return useSyncExternalStore(frame ? noSubscription : subscribe, read, read)
 }
 

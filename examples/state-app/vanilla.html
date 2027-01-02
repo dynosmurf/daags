@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Plain HTML · DAAGS</title>
+    <link rel="icon" href="./icon.svg" />
+    <link rel="stylesheet" href="./style.css" />
+    <!-- This map also lets a static server use the built core directly. -->
+    <script type="importmap">
+      {
+        "imports": {
+          "@daags/core": "../../packages/core/dist/daags-core.es.js"
+        }
+      }
+    </script>
+    <script type="module" src="./vanilla.js"></script>
+  </head>
+  <body class="plain">
+    <header id="header">
+      <div class="wrap top">
+        <div class="brand">
+          <img src="./icon.svg" alt="" width="34" height="34" />DAAGS<span
+            class="divider"
+          ></span
+          ><span>Plain HTML</span>
+        </div>
+        <a href="./">All three views</a>
+      </div>
+    </header>
+    <main class="wrap">
+      <div class="intro">
+        <div>
+          <h1>DAAGS in plain HTML</h1>
+          <p>
+            Add a bag, rewind to the first cart, then return to the current
+            quantity.
+          </p>
+        </div>
+      </div>
+      <div class="example">
+        <section class="card">
+          <header>
+            <h2>Cart</h2>
+            <span class="badge" id="status"></span>
+          </header>
+          <div class="product">
+            <img class="art" src="./coffee.svg" alt="" />
+            <div>
+              <h3>Highland Roast</h3>
+              <p>Whole bean · 250 g</p>
+              <span>$18.00 / bag</span>
+            </div>
+          </div>
+          <dl class="receipt">
+            <div>
+              <dt>Quantity</dt>
+              <dd><output id="quantity" aria-label="Bags"></output></dd>
+            </div>
+            <div>
+              <dt>Subtotal</dt>
+              <dd><output id="subtotal" aria-label="Subtotal"></output></dd>
+            </div>
+          </dl>
+          <div class="actions">
+            <button type="button" class="button ink" id="add">Add a bag</button>
+            <button type="button" class="button light" id="first">
+              First cart
+            </button>
+            <button type="button" class="button light" id="live">
+              Back to live
+            </button>
+          </div>
+        </section>
+        <section class="notes card">
+          <h2>Native ES modules</h2>
+          <p>
+            DAAGS stores the quantity and calculates the subtotal. A native
+            module connects the graph to these HTML controls.
+          </p>
+          <pre><code>const bags = new State('bags', 2)
+const cost = new Entity(
+  'cost',
+  [bags],
+  ([qty]) =&gt; qty.getState() * 18
+)
+
+const stop = cost.subscribe(({ value }) =&gt; {
+  output.value = '$' + value
+})
+bags.update(n =&gt; n + 1)
+stop()</code></pre>
+          <p>
+            Use <strong>First cart</strong> to see a retained snapshot. The live
+            value stays available when you resume.
+          </p>
+        </section>
+      </div>
+    </main>
+  </body>
+</html>

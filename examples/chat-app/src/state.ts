@@ -1,4 +1,4 @@
-import { Entity, History, Mutation } from '@daags/core'
+import { Entity, History, Mutation, State } from '@daags/core'
 import {
   lastActivity,
   newChat,
@@ -28,10 +28,12 @@ function preference(key: string, value?: string) {
 
 const profileKey = 'relay.profile'
 const repliesKey = 'relay.replies'
-let profile = person(preference(profileKey) ?? '')?.id ?? 'alex'
 const selected = () => new URL(location.href).searchParams.get('room')
 
-export const viewer = new Entity('viewer', [], () => profile)
+export const viewer = new State(
+  'viewer',
+  person(preference(profileKey) ?? '')?.id ?? 'alex'
+)
 export const roomId = new Entity('roomId', [], selected)
 export const workspace = new Entity('workspace', [], () => current ?? load())
 
@@ -136,9 +138,8 @@ export const switchProfile = new Mutation(
   [viewer, roomId],
   ({ viewer }, id: string) => {
     if (person(id)) {
-      profile = id
+      viewer.set(id)
       preference(profileKey, id)
-      viewer.refresh()
     }
   }
 )

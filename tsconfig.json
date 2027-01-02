@@ -8,7 +8,9 @@
       "@daags/core/*": ["packages/core/src/*"],
       "@daags/hooks": ["packages/hooks/src"],
       "@daags/hooks/*": ["packages/hooks/src/*"],
-      "@daags/visualizer": ["packages/visualizer/src"]
+      "@daags/visualizer": ["packages/visualizer/src"],
+      "@daags/vue": ["packages/vue/src"],
+      "@daags/svelte": ["packages/svelte/src"]
     },
     "allowJs": false,
     "skipLibCheck": true,
